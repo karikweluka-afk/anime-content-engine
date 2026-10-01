@@ -1,0 +1,6 @@
+from enum import Enum
+class ProductionState(str, Enum):
+    PLANNED='planned'; RESEARCHED='researched'; SCRIPTED='scripted'; SCRIPT_QA='script_qa'; ASSETS_QUEUED='assets_queued'; ASSETS_READY='assets_ready'; RENDERING='rendering'; RENDERED='rendered'; FINAL_QA='final_qa'; READY_TO_PUBLISH='ready_to_publish'; PUBLISHED='published'; FAILED='failed'
+VALID_TRANSITIONS={
+ProductionState.PLANNED:{ProductionState.RESEARCHED,ProductionState.FAILED},ProductionState.RESEARCHED:{ProductionState.SCRIPTED,ProductionState.FAILED},ProductionState.SCRIPTED:{ProductionState.SCRIPT_QA,ProductionState.FAILED},ProductionState.SCRIPT_QA:{ProductionState.ASSETS_QUEUED,ProductionState.FAILED},ProductionState.ASSETS_QUEUED:{ProductionState.ASSETS_READY,ProductionState.FAILED},ProductionState.ASSETS_READY:{ProductionState.RENDERING,ProductionState.FAILED},ProductionState.RENDERING:{ProductionState.RENDERED,ProductionState.FAILED},ProductionState.RENDERED:{ProductionState.FINAL_QA,ProductionState.FAILED},ProductionState.FINAL_QA:{ProductionState.READY_TO_PUBLISH,ProductionState.FAILED},ProductionState.READY_TO_PUBLISH:{ProductionState.PUBLISHED,ProductionState.FAILED},ProductionState.PUBLISHED:set(),ProductionState.FAILED:{ProductionState.PLANNED}}
+def can_transition(old,new): return ProductionState(new) in VALID_TRANSITIONS[ProductionState(old)]

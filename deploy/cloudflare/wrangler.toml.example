@@ -1,0 +1,9 @@
+name = "anime-engine-watchdog"
+main = "src/index.js"
+compatibility_date = "2026-09-01"
+
+[vars]
+ENGINE_HEALTH_URL = "https://YOUR_ENGINE_HOST/health"
+
+[triggers]
+crons = ["*/5 * * * *"]

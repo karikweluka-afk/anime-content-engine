@@ -1,0 +1,4 @@
+channels: []
+
+# Channel-specific publishing rules belong here.
+# Authentication secrets must remain in environment/secret storage.

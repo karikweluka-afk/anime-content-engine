@@ -1,0 +1,54 @@
+# Release monitors use public/official metadata only. They do not download
+# copyrighted manga/anime media.
+monitors:
+  # One request monitors multiple VIZ series.
+  - id: viz_shonen_jump_catalog
+    name: viz-shonen-jump-catalog
+    adapter: viz_catalog
+    required_official_sources: 2
+    url: https://www.viz.com/shonenjump
+    emit_initial: false
+    series:
+      - series_id: one-piece
+        series_title: One Piece
+      - series_id: one-punch-man
+        series_title: One-Punch Man
+      - series_id: boruto-two-blue-vortex
+        series_title: "Boruto: Two Blue Vortex"
+      - series_id: dandadan
+        series_title: Dandadan
+      - series_id: sakamoto-days
+        series_title: Sakamoto Days
+      - series_id: choujin-x
+        series_title: Choujin X
+
+  # MANGA Plus title pages are useful independent official confirmation.
+  # Keep only titles you actively want to monitor to avoid unnecessary polling.
+  - id: mangaplus_one_piece
+    adapter: manga_plus
+    required_official_sources: 2
+    name: mangaplus-one-piece
+    medium: manga
+    series_id: one-piece
+    series_title: One Piece
+    url: https://mangaplus.shueisha.co.jp/titles/100020
+
+  - id: mangaplus_boruto_two_blue_vortex
+    adapter: manga_plus
+    required_official_sources: 2
+    name: mangaplus-boruto-two-blue-vortex
+    medium: manga
+    series_id: boruto-two-blue-vortex
+    series_title: "Boruto: Two Blue Vortex"
+    url: https://mangaplus.shueisha.co.jp/titles/100269
+
+  # AniList remains the metadata-based anime episode monitor.
+  # Fill in the real AniList media IDs for the anime you want to track.
+  # - id: anilist-black-clover
+  #   adapter: anilist
+  #   name: anilist-black-clover
+  #   medium: anime
+  #   series_id: black-clover
+  #   series_title: Black Clover
+  #   media_id: 97940
+  #   max_catchup: 3

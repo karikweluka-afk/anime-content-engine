@@ -1,0 +1,16 @@
+content:
+  shorts:
+    target_seconds_min: 30
+    target_seconds_max: 60
+  priorities:
+    new_manga_chapter: 100
+    new_anime_episode: 95
+    major_revelation: 90
+    major_fight: 85
+    character_event: 70
+    lore: 30
+
+quality:
+  max_duplicate_similarity: 0.85
+  require_fact_check: true
+  require_source_evidence: true

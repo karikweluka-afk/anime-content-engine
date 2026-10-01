@@ -1,0 +1,134 @@
+# Anime Content Engine
+
+Modular cloud-oriented automation engine for anime/manga Shorts and character-driven music production.
+
+## Phase 16 — deterministic production pipeline
+
+The engine now has an end-to-end short-production layer while keeping expensive generation behind the shared provider pool.
+
+Pipeline:
+
+`release → research → script → asset generation → captions → FFmpeg → media QA → ready_to_publish`
+
+The production engine persists a manifest for every content item, including generated media paths, state, and QA results. It can resume from persisted state after a process restart.
+
+Deterministic work is kept out of the AI resource pool: filesystem handling, caption timing, manifest persistence, rendering, media probing, and QA use local code/FFmpeg.
+
+The included TTS/image adapters are deterministic test adapters. Real hosted providers remain pluggable and are not required for the test suite.
+
+## Hardening guarantees
+
+- SQLite foreign-key enforcement on every connection.
+- Atomic provider quota reservation under concurrent load.
+- Provider quota reset at configured reset times.
+- Capacity updates preserve telemetry when only health/error state changes.
+- Provider cooldown and recovery state are persisted.
+- Shared-pool ordering can be controlled with `pool_priority`.
+- Provider usage reservations/results are written to a durable usage ledger.
+- Worker leases and heartbeats prevent legitimate long-running jobs being requeued as stale.
+- Non-retryable handler failures are not retried.
+- Production state is persisted in `content_items` and recovered after restart.
+- Production manifests are persisted independently and survive restarts.
+- Content IDs are constrained to the production work directory.
+- Asset deduplication includes asset type.
+- Publication idempotency is enforced by `(content_item_id, platform)`.
+- Official release monitors establish a first-run baseline by default.
+- RSS parsing handles XML namespaces.
+- Fractional chapter/episode numbers are preserved.
+- AniList catch-up is bounded.
+- Subtitle timestamps correctly roll over at 60 seconds.
+- Test TTS/image/music outputs are valid media artifacts.
+- Job endpoints require `ACE_API_KEY`; health remains public.
+
+## Testing
+
+The Phase 16 suite contains **41 passing tests** covering persistence, concurrency, provider pooling, release detection, scheduling, research, scripts, production state, end-to-end media production, FFmpeg output, media QA, and API authentication.
+
+A concurrent end-to-end production stress test also produced multiple Shorts simultaneously without oversubscribing the configured TTS/image resource pools.
+
+Real provider connections should still be introduced through provider-specific contract tests and documented live quota telemetry before unattended production is enabled.
+
+## Run
+
+```bash
+pip install -r requirements.txt
+pip install -r requirements-dev.txt
+pytest -q
+uvicorn app.main:app --host 0.0.0.0 --port 8080
+```
+
+Set `ACE_API_KEY` before exposing the job API.
+
+## Phase 17 — real provider and autonomous worker layer
+
+Real provider adapters are now available for ElevenLabs TTS, PlayHT TTS, and ACE-Step 1.5 music generation. A configurable HTTP image adapter is also included. Providers remain subject to the commercial-license gate; a provider marked `requires_review` is not used for publishable work until explicitly approved in configuration.
+
+The durable worker chains:
+
+`release event → content plan → research → script → production → YouTube publication`
+
+Each stage is a persistent queue job. A process restart therefore resumes from the last completed stage rather than starting the whole pipeline over.
+
+The YouTube publisher uses Google's OAuth refresh-token flow and the official resumable upload endpoint. For production, use a Google OAuth Desktop client and run `scripts/youtube_auth.py` once locally, then store the resulting refresh token as a secret. YouTube's current API documentation notes that uploads from unverified API projects created after July 28, 2020 are restricted to private viewing until the project passes the required audit. citeturn0search5
+
+ACE-Step is integrated as an external HTTP service rather than bundled into the main CPU worker. Its current API is asynchronous (`release_task` → `query_result` → audio download), which the adapter handles automatically. citeturn0search0
+
+## Phase 18 autonomous runtime
+
+The worker now owns the persistent scheduler as well as queue processing. It periodically polls configured metadata-only release monitors, plans newly detected content, and collects YouTube Analytics data when `YOUTUBE_CHANNEL_ID` and an OAuth token with `yt-analytics.readonly` are configured. Analytics are stored in `youtube_analytics_daily` and can be used by later planning/feedback stages.
+
+## Phase 21 — Content Intelligence
+
+Release events are classified deterministically from release metadata and collected source evidence. The classifier can identify focused angles such as revelations, fights, power-ups, deaths, character events and lore, or fall back to a complete recap. It persists an auditable analysis and spoiler level. The planner uses this to choose between `chapter_summary`/`episode_summary` and `big_moment`; the research stage refreshes the classification after new evidence arrives.
+
+The classifier does not invent plot facts. It is deliberately deterministic so the system can later add an optional LLM classifier as an additional evidence-producing provider without making the core decision path opaque.
+
+## Phase 22: evidence-grounded script generation
+
+Script generation now requests structured JSON containing the narration plus a claim-level evidence map. Each material claim must reference stored source IDs or fact IDs. Unknown evidence identifiers and leaked citation markers are rejected. Legacy plain-text provider responses are retained only as explicitly unverified drafts; production publication is blocked when `REQUIRE_SCRIPT_EVIDENCE=1` (the production default).
+
+The database persists script revisions, source IDs, claim mappings, angle, spoiler level, QA issues, and individual claim rows so a restart does not lose editorial provenance.
+
+## Phase 26 — long-form music system
+
+The long-form side now has its own persistent pipeline instead of being a placeholder around the Shorts renderer.
+
+Character-first workflow:
+
+`character profile → musical direction → original lyrics → music generation → audio QA → artwork → 16:9 visualizer → final QA → YouTube publication`
+
+Persistent tables now store:
+
+- character profiles and their musical direction
+- generated songs and provider provenance
+- long-form video artifacts and durations
+- compilation outputs
+
+The character model deliberately separates personality, story, relationships, emotional state and aesthetic from genre. The `MusicDirector` derives the musical direction from those attributes, so genre is an output of the character brief rather than the primary selector.
+
+The system can also generate original lyrics through the shared text-generation resource pool. Lyrics prompts explicitly prohibit copying canon dialogue or existing lyrics.
+
+Long-form rendering uses FFmpeg in 16:9 and validates the actual rendered duration with `ffprobe`. Generated artwork is stored as a typed asset, and long-form videos can be assembled into deterministic compilations.
+
+The worker now exposes durable `plan_music` and `produce_music` jobs. `plan_music` turns stored character profiles into persistent music content items; `produce_music` generates lyrics, music, artwork, renders the video, runs QA, and queues YouTube publication.
+
+Hosted music/TTS/image/text providers remain subject to the existing commercial-license gate. Providers marked `requires_review` are not silently treated as commercially approved.
+
+## Phase 26 testing
+
+The expanded suite contains **85 passing tests**, including character-profile persistence, song/audio validity, thumbnail generation, 16:9 rendering, compilation, lyric generation, content-ID persistence, concurrent song generation, and the complete earlier regression suite.
+
+## Phase 30 — Infrastructure & Production Preflight
+
+Before unattended cloud deployment, run `python scripts/preflight.py --benchmark`. The preflight checks the host and a deterministic FFmpeg render. Production capacity is calculated from verified provider budgets rather than guessed free-tier limits. A Cloudflare Workers watchdog template is included under `deploy/cloudflare/`.
+
+## Phase 31
+
+The engine now supports federated compute workers and additive shared resource pools. See `PHASE31.md`.
+
+
+## Phase 33 — Real infrastructure onboarding
+
+Phase 33 adds provider diagnostics, YouTube compliance metadata, and a GCP controller deployment template. See `PHASE33.md`.
+
+Run `python scripts/provider_probe.py` to check which configured adapters have credentials loaded. Add `--live` only after credentials are configured; it sends one minimal request to each credentialed provider.

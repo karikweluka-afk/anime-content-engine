@@ -1,0 +1,22 @@
+services:
+  engine:
+    build: .
+    container_name: anime-content-engine
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/app/data
+      - ./config:/app/config
+  worker:
+    build: .
+    container_name: anime-content-engine-worker
+    restart: unless-stopped
+    env_file:
+      - .env
+    command: ["python", "scripts/worker.py"]
+    volumes:
+      - ./data:/app/data
+      - ./config:/app/config

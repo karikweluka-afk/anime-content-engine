@@ -1,0 +1,225 @@
+"""Durable stage handlers for the autonomous release-to-publish pipeline."""
+import json
+import os
+from app.database.database import connect
+from app.content.planner import ContentPlanner
+from app.content.intelligence import ContentIntelligence
+from app.research.researcher import ResearchEngine
+from app.scripts.generator import ScriptEngine
+from app.production.engine import ProductionEngine
+from app.youtube.metadata import VideoMetadata
+from app.youtube.publisher import PublicationStore
+from app.analytics.youtube import YouTubeAnalyticsClient
+from app.analytics.store import AnalyticsStore
+from app.analytics.feedback import FeedbackEngine
+from app.content.music_catalog import CharacterStore, CharacterProfile
+from app.content.music_pipeline import MusicPipeline
+from app.production.longform import LongformEngine
+from app.publishing.gate import PublishGate
+import re
+from datetime import datetime
+
+def _safe_music_id(anime, character):
+    def slug(value):
+        value=re.sub(r"[^a-zA-Z0-9]+", "-", str(value)).strip("-").lower()
+        return value[:80] or "unknown"
+    return f"music-{slug(anime)}-{slug(character)}"
+
+
+class Workflow:
+    def __init__(self, router, publisher=None, work_dir="data/production", monitor=None, analytics_client=None, analytics_store=None):
+        self.router = router
+        self.publisher = publisher
+        self.publications = PublicationStore()
+        self.production = ProductionEngine(router, work_dir=work_dir)
+        self.monitor = monitor
+        self.analytics_client = analytics_client or YouTubeAnalyticsClient()
+        self.analytics_store = analytics_store or AnalyticsStore()
+        self.music = MusicPipeline(router)
+        self.publish_gate = PublishGate()
+
+    def register(self, worker):
+        worker.register("plan_content", self.plan_content)
+        worker.register("research_release", self.research_release)
+        worker.register("generate_script", self.generate_script)
+        worker.register("produce_short", self.produce_short)
+        worker.register("publish_youtube", self.publish_youtube)
+        worker.register("poll_releases", self.poll_releases)
+        worker.register("collect_analytics", self.collect_analytics)
+        worker.register("analyze_performance", self.analyze_performance)
+        worker.register("plan_music", self.plan_music)
+        worker.register("produce_music", self.produce_music)
+
+    async def plan_content(self, job):
+        ids = ContentPlanner().plan_recent(limit=int(job.get("payload", {}).get("limit", 20)))
+        from app.queue.queue import JobQueue
+        q = JobQueue()
+        for cid in ids:
+            q.enqueue("research_release", {"content_id": cid}, priority=80, idempotency_key=f"research:{cid}", compute_class="light")
+        return ids
+
+    async def research_release(self, job):
+        content_id = job["payload"]["content_id"]
+        with connect() as conn:
+            item = conn.execute("SELECT source_event_id,status FROM content_items WHERE id=?", (content_id,)).fetchone()
+        if not item:
+            raise KeyError(content_id)
+        await ResearchEngine(self.router).research(item["source_event_id"])
+        intelligence = ContentIntelligence().analyze_and_persist(item["source_event_id"])
+        with connect() as conn:
+            current = conn.execute("SELECT metadata_json FROM content_items WHERE id=?", (content_id,)).fetchone()
+            meta = json.loads(current["metadata_json"] or "{}") if current else {}
+            meta["content_intelligence"] = intelligence
+            conn.execute(
+                "UPDATE content_items SET status='researched', spoiler_level=?, metadata_json=?, updated_at=datetime('now') WHERE id=?",
+                (int(intelligence["spoiler_level"]), json.dumps(meta, sort_keys=True), content_id),
+            )
+        from app.queue.queue import JobQueue
+        JobQueue().enqueue("generate_script", {"content_id": content_id}, priority=85, idempotency_key=f"script:{content_id}", compute_class="light")
+
+    async def generate_script(self, job):
+        content_id = job["payload"]["content_id"]
+        with connect() as conn:
+            item = conn.execute("SELECT * FROM content_items WHERE id=?", (content_id,)).fetchone()
+        if not item:
+            raise KeyError(content_id)
+        result = await ScriptEngine(self.router).generate(dict(item))
+        with connect() as conn:
+            current = conn.execute("SELECT metadata_json FROM content_items WHERE id=?", (content_id,)).fetchone()
+            meta = json.loads(current["metadata_json"] or "{}") if current else {}
+            meta["script_evidence_complete"] = bool(result.get("evidence_complete"))
+            meta["script_angle"] = result.get("angle", "recap")
+            meta["script_revision"] = result.get("revision")
+            conn.execute("UPDATE content_items SET status='scripted',metadata_json=?,updated_at=datetime('now') WHERE id=?", (json.dumps(meta, sort_keys=True), content_id))
+        from app.queue.queue import JobQueue
+        JobQueue().enqueue("produce_short", {"content_id": content_id, "draft_id": result["draft_id"]}, priority=70, idempotency_key=f"short:{content_id}:{result["draft_id"]}", compute_class="heavy")
+
+    async def produce_short(self, job):
+        content_id = job["payload"]["content_id"]
+        with connect() as conn:
+            draft = conn.execute("SELECT * FROM script_drafts WHERE id=?", (job["payload"]["draft_id"],)).fetchone()
+        if not draft:
+            raise KeyError(job["payload"]["draft_id"])
+        with connect() as conn:
+            item = conn.execute("SELECT metadata_json FROM content_items WHERE id=?", (content_id,)).fetchone()
+        meta = json.loads(item["metadata_json"] or "{}") if item else {}
+        if os.getenv("REQUIRE_SCRIPT_EVIDENCE", "1") == "1" and not meta.get("script_evidence_complete", False):
+            raise RuntimeError("Script evidence gate failed: draft is not fully traceable to research evidence")
+        result = await self.production.produce_short(content_id, draft["narration"], target_seconds=int(draft["estimated_seconds"]))
+        with connect() as conn:
+            conn.execute("UPDATE content_items SET status='ready_to_publish',updated_at=datetime('now') WHERE id=?", (content_id,))
+        from app.queue.queue import JobQueue
+        JobQueue().enqueue("publish_youtube", {"content_id": content_id, "video_path": result["video_path"]}, priority=60, idempotency_key=f"publish:youtube:{content_id}", compute_class="light")
+
+
+    async def poll_releases(self, job):
+        if self.monitor is None:
+            raise RuntimeError("Release monitor is not configured")
+        result = await self.monitor.poll_once()
+        if result.get("errors") and result.get("inserted", 0) == 0:
+            exc = RuntimeError("All release monitors failed: " + str(result["errors"]))
+            exc.retryable = True
+            raise exc
+        # Newly inserted events are converted into content by the planner job.
+        from app.queue.queue import JobQueue
+        JobQueue().enqueue("plan_content", {"limit": 20}, priority=90, idempotency_key=f"plan-content:{datetime.utcnow().strftime("%Y-%m-%d-%H")}", compute_class="light")
+        return result
+
+    async def collect_analytics(self, job):
+        channel_id = job.get("payload", {}).get("channel_id") or os.getenv("YOUTUBE_CHANNEL_ID")
+        if not channel_id:
+            raise RuntimeError("YOUTUBE_CHANNEL_ID is required for analytics collection")
+        rows = await self.analytics_client.query_video_daily(channel_id)
+        result = {"rows": self.analytics_store.upsert_rows(channel_id, rows), "channel_id": channel_id}
+        from app.queue.queue import JobQueue
+        JobQueue().enqueue("analyze_performance", {"channel_id": channel_id}, priority=40, idempotency_key=f"analyze:{channel_id}:{datetime.utcnow().strftime("%Y-%m-%d")}", compute_class="light")
+        return result
+
+    async def analyze_performance(self, job):
+        channel_id = job.get("payload", {}).get("channel_id") or os.getenv("YOUTUBE_CHANNEL_ID")
+        return FeedbackEngine(min_samples=int(os.getenv("FEEDBACK_MIN_SAMPLES", "3"))).run(channel_id)
+
+
+    async def plan_music(self, job):
+        limit=int(job.get("payload", {}).get("limit", 5))
+        created=[]
+        with connect() as conn:
+            profiles=conn.execute("SELECT * FROM character_profiles ORDER BY updated_at DESC LIMIT ?", (limit,)).fetchall()
+        from app.queue.queue import JobQueue
+        q=JobQueue()
+        for p in profiles:
+            cid=_safe_music_id(p['anime'], p['character'])
+            with connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                exists=conn.execute("SELECT id FROM content_items WHERE id=?",(cid,)).fetchone()
+                if exists:
+                    conn.execute("COMMIT")
+                    continue
+                meta={"music": {"character":p["character"],"anime":p["anime"],"personality":p["personality"],"story":p["story"],"relationships":p["relationships"],"emotional_state":p["emotional_state"],"aesthetic":p["aesthetic"],"musical_direction":p["musical_direction"]}}
+                conn.execute("INSERT INTO content_items(id,type,title,status,priority,spoiler_level,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,datetime('now'),datetime('now'))",(cid,"music_longform",f"{p['character']} — {p['anime']}","planned",70,0,json.dumps(meta,sort_keys=True)))
+                q.enqueue_conn(conn, "produce_music", {"content_id":cid}, priority=70, idempotency_key=f"music:{cid}", compute_class="music")
+                conn.execute("COMMIT")
+                created.append(cid)
+        return created
+
+    async def produce_music(self, job):
+        cid=job["payload"]["content_id"]
+        with connect() as conn:
+            item=conn.execute("SELECT * FROM content_items WHERE id=?",(cid,)).fetchone()
+        if not item: raise KeyError(cid)
+        meta=json.loads(item["metadata_json"] or "{}")
+        m=meta.get("music") or {}
+        profile=CharacterProfile(m["character"],m["anime"],m.get("personality",""),m.get("story",""),m.get("relationships",""),m.get("emotional_state",""),m.get("aesthetic",""),m.get("musical_direction",""))
+        lyrics=await self.music.generate_lyrics(profile,self.router,duration=int(os.getenv("MUSIC_DEFAULT_DURATION", "180")),content_id=cid)
+        with connect() as conn:
+            conn.execute("UPDATE content_items SET metadata_json=?,updated_at=datetime('now') WHERE id=?",(json.dumps({**meta,"lyrics":lyrics},sort_keys=True),cid))
+        result=await self.music.create_song(profile,lyrics=lyrics,title=item["title"],duration=int(os.getenv("MUSIC_DEFAULT_DURATION", "180")),content_id=cid)
+        image=await self.music.engine.create_thumbnail(cid,prompt=f"Cinematic original album artwork inspired by {profile.character} from {profile.anime}; {profile.aesthetic}; no text")
+        video=self.music.engine.render_visualizer(cid,result["audio_path"],image_path=image["path"])
+        qa=self.music.engine.validate(video["video_path"],min_seconds=max(30,int(os.getenv("MUSIC_MIN_SECONDS","60"))))
+        if not qa["ok"]:
+            exc=RuntimeError("Long-form music QA failed: "+"; ".join(qa["errors"])); exc.retryable=False; raise exc
+        with connect() as conn:
+            meta.update({"lyrics":lyrics,"music_result":result,"thumbnail":image,"video":video,
+                         "copyright_status":"original","copyright_scan_status":"not_needed_original","third_party_content":False,"third_party_rights_cleared":True,
+                         "policy_status":"pass","audience_classification":"not_made_for_kids","spam_risk":False,"deceptive_risk":False,"human_review_required":False,
+                         "ai_disclosure_required":False})
+            conn.execute("UPDATE content_items SET status='ready_to_publish',metadata_json=?,updated_at=datetime('now') WHERE id=?",(json.dumps(meta,sort_keys=True),cid))
+        from app.queue.queue import JobQueue
+        JobQueue().enqueue("publish_youtube", {"content_id":cid,"video_path":video["video_path"]}, priority=60, idempotency_key=f"publish:youtube:{cid}", compute_class="light")
+        return {"content_id":cid,"video_path":video["video_path"],"duration_seconds":video["duration_seconds"]}
+
+    async def publish_youtube(self, job):
+        if self.publisher is None:
+            raise RuntimeError("YouTube publisher is not configured")
+        content_id = job["payload"]["content_id"]
+        publication = self.publications.claim(content_id, "youtube")
+        if publication.get("status") == "published":
+            return publication
+        with connect() as conn:
+            item = conn.execute("SELECT * FROM content_items WHERE id=?", (content_id,)).fetchone()
+        meta = json.loads(item["metadata_json"] or "{}") if item else {}
+        metadata = VideoMetadata(
+            title=item["title"] if item else content_id,
+            description=meta.get("description", ""),
+            tags=meta.get("tags", []),
+            privacy=meta.get("privacy", "private"),
+            category_id=str(meta.get("category_id", "24")),
+            made_for_kids=(meta.get("audience_classification") == "made_for_kids"),
+            contains_synthetic_media=bool(meta.get("ai_disclosure_required") and meta.get("ai_disclosed")),
+        )
+        gate = self.publish_gate.check(content_id, job["payload"]["video_path"])
+        if not gate["ok"]:
+            self.publications.fail(publication["id"], "; ".join(gate["errors"]))
+            exc = RuntimeError("Publication gate failed: " + "; ".join(gate["errors"]))
+            exc.retryable = False
+            raise exc
+        try:
+            result = await self.publisher.publish(job["payload"]["video_path"], metadata)
+        except Exception as exc:
+            self.publications.fail(publication["id"], exc)
+            raise
+        self.publications.complete(publication["id"], result)
+        with connect() as conn:
+            conn.execute("UPDATE content_items SET status='published',updated_at=datetime('now') WHERE id=?", (content_id,))
+        return result

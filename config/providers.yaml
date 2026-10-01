@@ -1,0 +1,89 @@
+providers:
+  # Direct Google Gemini API.
+  - id: gemini
+    kind: llm
+    adapter: gemini
+    capabilities: [text_generation, research, scripting, fact_check]
+    license_status: requires_review
+    enabled: true
+    metadata:
+      api_key_env: GEMINI_API_KEY
+      model: gemini-3.6-flash
+      pool_priority: 10
+    capacity: {}
+
+  # Groq exposes an OpenAI-compatible API. The actual limits are read from
+  # response headers when the adapter is extended with account telemetry.
+  - id: groq
+    kind: llm
+    adapter: groq
+    capabilities: [text_generation, research, scripting, fact_check]
+    license_status: requires_review
+    enabled: true
+    metadata:
+      api_key_env: GROQ_API_KEY
+      base_url: https://api.groq.com/openai/v1
+      model: openai/gpt-oss-20b
+      pool_priority: 20
+    capacity: {}
+
+  # OpenRouter currently exposes a free pool. Keep its model configurable.
+  - id: openrouter-free
+    kind: llm
+    adapter: openrouter
+    capabilities: [text_generation, research, scripting, fact_check]
+    license_status: requires_review
+    enabled: true
+    metadata:
+      api_key_env: OPENROUTER_API_KEY
+      base_url: https://openrouter.ai/api/v1
+      model: openrouter/free
+      pool_priority: 30
+    capacity: {}
+
+  - id: brave-search
+    kind: search
+    adapter: brave_search
+    capabilities: [web_search, research]
+    license_status: requires_review
+    enabled: true
+    metadata:
+      api_key_env: BRAVE_SEARCH_API_KEY
+      pool_priority: 10
+    capacity: {}
+
+  - id: elevenlabs
+    kind: tts
+    adapter: elevenlabs
+    capabilities: [speech_synthesis]
+    license_status: requires_review
+    enabled: true
+    metadata:
+      api_key_env: ELEVENLABS_API_KEY
+      model: eleven_multilingual_v2
+      pool_priority: 10
+    capacity: {}
+
+  - id: playht
+    kind: tts
+    adapter: playht
+    capabilities: [speech_synthesis]
+    license_status: requires_review
+    enabled: true
+    metadata:
+      api_key_env: PLAYHT_API_KEY
+      user_id_env: PLAYHT_USER_ID
+      pool_priority: 20
+    capacity: {}
+
+  - id: ace-step
+    kind: music
+    adapter: ace_step
+    capabilities: [music_generation]
+    license_status: requires_review
+    enabled: true
+    metadata:
+      base_url: http://127.0.0.1:8001
+      api_key_env: ACESTEP_API_KEY
+      pool_priority: 10
+    capacity: {}
