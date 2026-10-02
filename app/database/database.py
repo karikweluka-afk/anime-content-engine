@@ -1,7 +1,8 @@
 import sqlite3
 from pathlib import Path
 
-DEFAULT_DB = Path("data/database/engine.db")
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_DB = PROJECT_ROOT / "data/database/engine.db"
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
