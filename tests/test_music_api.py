@@ -56,3 +56,13 @@ def test_music_plan_enqueues_job_after_profile_exists(client):
     response = client.post("/music/plan?limit=2", headers=auth())
     assert response.status_code == 202
     assert response.json()["job_id"]
+
+
+
+def test_music_release_and_compilation_lists_are_available(client):
+    releases = client.get("/music/releases", headers=auth())
+    compilations = client.get("/music/compilations", headers=auth())
+    assert releases.status_code == 200
+    assert releases.json()["releases"] == []
+    assert compilations.status_code == 200
+    assert compilations.json()["compilations"] == []
