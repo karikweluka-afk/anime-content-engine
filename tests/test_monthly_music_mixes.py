@@ -11,7 +11,7 @@ from app.workflow.handlers import Workflow
 
 
 class FakeAnalytics:
-    async def query_video_views(self, channel_id, *, start_date, end_date):
+    async def query_video_views(self, channel_id, *, start_date, end_date, video_ids=None):
         return [
             {"video": f"yt-{i}", "views": str(1000 - i * 10)}
             for i in range(11)
