@@ -73,17 +73,52 @@ class CompilationEngine:
     def _probe(self, path):
         r=subprocess.run(['ffprobe','-v','error','-show_entries','format=duration','-of','default=nw=1:nk=1',str(path)],capture_output=True,text=True,check=True)
         return float(r.stdout.strip())
-    def compile(self, output_path, videos):
-        if not videos: raise ValueError('No videos supplied')
-        output=Path(output_path); output.parent.mkdir(parents=True,exist_ok=True)
-        concat=output.parent/(output.stem+'.concat.txt')
-        concat.write_text(''.join("file '"+str(Path(v).resolve()).replace("'","'\\''")+"'\n" for v in videos),encoding='utf-8')
-        subprocess.run(['ffmpeg','-y','-f','concat','-safe','0','-i',str(concat),'-c','copy',str(output)],check=True,capture_output=True)
-        duration=self._probe(output)
-        now=datetime.now(timezone.utc).isoformat()
-        with connect() as c:
-            c.execute('INSERT INTO compilations(id,title,output_path,duration_seconds,status,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)', (str(uuid.uuid4()),output.stem,str(output),duration,'rendered',json.dumps({'source_count':len(videos)}),now,now))
-        concat.unlink(missing_ok=True); return str(output)
+    def compile(self, output_path, videos, *, target_seconds=None):
+        if not videos:
+            raise ValueError('No videos supplied')
+        output = Path(output_path)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        sources = [Path(v).resolve() for v in videos]
+        if any(not p.is_file() for p in sources):
+            raise ValueError("Every compilation source must exist")
+        concat = output.parent / (output.stem + '.concat.txt')
+        playlist = list(sources)
+        if target_seconds is not None:
+            target_seconds = int(target_seconds)
+            if not 1800 <= target_seconds <= 3600:
+                raise ValueError("Music mix duration must be between 1800 and 3600 seconds")
+            durations = [self._probe(p) for p in sources]
+            if any(d <= 0 for d in durations):
+                raise ValueError("A source video has an invalid duration")
+            total = sum(durations)
+            index = 0
+            while total < target_seconds:
+                playlist.append(sources[index % len(sources)])
+                total += durations[index % len(sources)]
+                index += 1
+                if index > 500:
+                    raise ValueError("Unable to construct a bounded mix from the supplied releases")
+        concat.write_text(''.join("file '" + str(p).replace("'", "'\\''") + "'\\n" for p in playlist), encoding='utf-8')
+        try:
+            if target_seconds is None:
+                cmd = ['ffmpeg','-y','-f','concat','-safe','0','-i',str(concat),'-c','copy',str(output)]
+            else:
+                cmd = ['ffmpeg','-y','-v','error','-f','concat','-safe','0','-i',str(concat),
+                       '-t',str(target_seconds),'-c:v','libx264','-preset','veryfast',
+                       '-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart',str(output)]
+            subprocess.run(cmd,check=True,capture_output=True,timeout=max(900,(target_seconds or 600)*2))
+            duration = self._probe(output)
+            if target_seconds is not None and not target_seconds - 2 <= duration <= target_seconds + 2:
+                output.unlink(missing_ok=True)
+                raise RuntimeError(f"Rendered mix duration {duration:.1f}s is outside target {target_seconds}s")
+            now = datetime.now(timezone.utc).isoformat()
+            with connect() as c:
+                c.execute('INSERT INTO compilations(id,title,output_path,duration_seconds,status,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',
+                          (str(uuid.uuid4()),output.stem,str(output),duration,'rendered',
+                           json.dumps({'source_count':len(videos),'playlist_count':len(playlist),'target_seconds':target_seconds}),now,now))
+        finally:
+            concat.unlink(missing_ok=True)
+        return str(output)
 
     def compile_audio_mix(self, output_path, audio_paths, *, target_seconds=1800):
         """Build a continuous 30–60 minute audio mix from approved song files.
