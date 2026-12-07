@@ -141,7 +141,10 @@ The authenticated API exposes the long-form music catalog and production queue:
 - `GET /music/characters` — list character profiles.
 - `POST /music/characters` — create or update a character profile.
 - `POST /music/plan?limit=3` — enqueue production for profiles that do not already have a release.
+- `POST /music/plan?limit=3&force=true` — deliberately generate a new version for existing profiles.
 - `GET /music/releases` — inspect generated songs, videos, and release status.
+- `POST /music/compile` — combine 2–50 rendered music videos into a long-form compilation.
+- `GET /music/compilations` — inspect compilation status.
 
 All routes require `X-API-Key: $ACE_API_KEY`. The worker schedules a daily `plan_music` pass; configure `MUSIC_POLL_SECONDS` and `MUSIC_BATCH_LIMIT` to change the interval and batch size.
 
@@ -235,3 +238,16 @@ The configured `openrouter-gemma4-free` provider pins `google/gemma-4-26b-a4b-it
 ## Long-form music inference requirement
 
 Long-form vocal music currently uses the ACE-Step adapter. It expects an ACE-Step API server at `ACESTEP_BASE_URL` (default `http://127.0.0.1:8001`); the environment value overrides the YAML default so a separately hosted GPU endpoint can be used. The Oracle Always Free micro instance is a controller/worker host, not a practical GPU music-inference machine. Do not expect vocal-song jobs to complete until a compatible ACE-Step inference endpoint is online and its model/output licensing has been reviewed. The local TTS and procedural-image fallbacks do not replace a vocal music model.
+
+
+Compilation request example:
+
+```json
+{
+  "content_ids": ["music-example-character-a", "music-example-character-b"],
+  "title": "Dark Anime Character Themes — Volume 1",
+  "description": "An original music compilation. Track credits and rights information are reviewed before upload."
+}
+```
+
+Compilations are also held for human rights and audience review before YouTube upload.
