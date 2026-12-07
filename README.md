@@ -288,7 +288,7 @@ python scripts/youtube_auth.py
 3. Complete consent in the browser. The script writes `data/secrets/youtube_token.json`.
 4. Copy only the `refresh_token` value into `YOUTUBE_REFRESH_TOKEN` in the Oracle `.env` file using a secure method. Do not commit the token file or send credentials in chat. The cloud worker refreshes access tokens automatically.
 
-The OAuth bootstrap requests YouTube channel-management permission plus read-only YouTube Analytics so the engine can upload videos and create playlists. If you previously authorized the narrower upload-only scope, run the bootstrap again and grant the expanded permission; update the cloud refresh token securely.
+The OAuth bootstrap requests YouTube's `youtube.force-ssl` scope plus read-only YouTube Analytics. This scope supports video uploads and playlist creation. If you previously authorized only `youtube.upload`, run the bootstrap again and grant the additional permission; update the cloud refresh token securely.
 
 
 To open the local API documentation from Windows without exposing port 8080 publicly, keep an SSH tunnel open in PowerShell:
