@@ -16,6 +16,13 @@ from app.queue.queue import JobQueue
 router = APIRouter(prefix="/review", tags=["review"])
 
 
+class ReconciliationDecision(BaseModel):
+    decision: Literal["uploaded", "not_uploaded"]
+    reviewer: str = Field(min_length=1, max_length=120)
+    evidence: str = Field(min_length=10, max_length=4000)
+    video_id: str | None = Field(default=None, max_length=128)
+
+
 class ReviewDecision(BaseModel):
     decision: Literal["approve", "reject", "hold"]
     reviewer: str = Field(min_length=1, max_length=120)
@@ -225,3 +232,96 @@ async def decide_review(
         compute_class="light",
     )
     return {"ok": True, "content_id": content_id, "decision": "approved", "publication_job_id": job_id}
+
+@router.get("/publications/stuck")
+async def stuck_publications(_auth=Depends(require_api_key)):
+    with connect() as conn:
+        rows = conn.execute(
+            """SELECT p.id AS publication_id,p.status,p.external_id,p.created_at,p.metadata_json,
+                      c.id AS content_id,c.title,c.type
+               FROM publications p JOIN content_items c ON c.id=p.content_item_id
+               WHERE p.platform='youtube' AND p.status='publishing'
+               ORDER BY p.created_at ASC"""
+        ).fetchall()
+    result = []
+    for row in rows:
+        item = dict(row)
+        item["metadata"] = json.loads(item.pop("metadata_json") or "{}")
+        result.append(item)
+    return {"publications": result}
+
+
+@router.post("/publications/{content_id}/reconcile")
+async def reconcile_publication(
+    content_id: str,
+    request: ReconciliationDecision,
+    _auth=Depends(require_api_key),
+):
+    now = datetime.now(timezone.utc).isoformat()
+    video_path = None
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            """SELECT p.*,c.type,c.title,c.status AS content_status,c.metadata_json AS content_metadata
+               FROM publications p JOIN content_items c ON c.id=p.content_item_id
+               WHERE p.content_item_id=? AND p.platform='youtube'
+               ORDER BY p.created_at DESC LIMIT 1""",
+            (content_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="No YouTube publication record exists")
+        if row["status"] not in {"publishing", "failed"}:
+            raise HTTPException(status_code=409, detail=f"Publication is already {row['status']}")
+        content_meta = json.loads(row["content_metadata"] or "{}")
+        if request.decision == "uploaded":
+            if not request.video_id:
+                raise HTTPException(status_code=422, detail="video_id is required when confirming an upload")
+            publication_meta = json.loads(row["metadata_json"] or "{}")
+            publication_meta["manual_reconciliation"] = {
+                "decision": "uploaded",
+                "reviewer": request.reviewer,
+                "evidence": request.evidence,
+                "reviewed_at": now,
+            }
+            content_meta.update({
+                "youtube_video_id": request.video_id,
+                "youtube_url": f"https://www.youtube.com/watch?v={request.video_id}",
+                "publication_reconciliation": publication_meta["manual_reconciliation"],
+            })
+            conn.execute(
+                "UPDATE publications SET status='published',external_id=?,published_at=?,metadata_json=? WHERE id=?",
+                (request.video_id, now, json.dumps(publication_meta, sort_keys=True), row["id"]),
+            )
+            conn.execute(
+                "UPDATE content_items SET status='published',metadata_json=?,updated_at=? WHERE id=?",
+                (json.dumps(content_meta, sort_keys=True), now, content_id),
+            )
+            return {"ok": True, "content_id": content_id, "status": "published", "video_id": request.video_id}
+
+        video_path = _video_path(conn, content_id, row["type"], content_meta)
+        if not video_path or not Path(video_path).is_file():
+            raise HTTPException(status_code=409, detail="The rendered video file is unavailable for a safe retry")
+        publication_meta = json.loads(row["metadata_json"] or "{}")
+        publication_meta["manual_reconciliation"] = {
+            "decision": "not_uploaded",
+            "reviewer": request.reviewer,
+            "evidence": request.evidence,
+            "reviewed_at": now,
+        }
+        conn.execute(
+            "UPDATE publications SET status='failed',metadata_json=? WHERE id=?",
+            (json.dumps(publication_meta, sort_keys=True), row["id"]),
+        )
+        conn.execute(
+            "UPDATE content_items SET status='ready_to_publish',updated_at=? WHERE id=?",
+            (now, content_id),
+        )
+
+    job_id = JobQueue().enqueue(
+        "publish_youtube",
+        {"content_id": content_id, "video_path": video_path},
+        priority=60,
+        idempotency_key=f"publish:youtube:{content_id}:reconcile:{uuid.uuid4().hex}",
+        compute_class="light",
+    )
+    return {"ok": True, "content_id": content_id, "status": "retry_queued", "job_id": job_id}
