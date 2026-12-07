@@ -1,6 +1,7 @@
 import os
 from app.providers.base import ProviderAdapter, ProviderError, ProviderResult
 from app.providers.http import HTTPProvider
+from app.providers.limits import provider_error, reset_at_from_headers
 
 
 class OpenAICompatibleAdapter(ProviderAdapter):
@@ -39,9 +40,7 @@ class OpenAICompatibleAdapter(ProviderAdapter):
         try:
             response = await self.http.request("POST", "/chat/completions", json=body)
         except Exception as exc:
-            status = getattr(getattr(exc, "response", None), "status_code", None)
-            retryable = status is None or status == 429 or status >= 500
-            raise ProviderError(str(exc), retryable=retryable) from exc
+            raise provider_error(exc) from exc
 
         data = response.json()
         choices = data.get("choices") or []
@@ -52,14 +51,13 @@ class OpenAICompatibleAdapter(ProviderAdapter):
         # Capacity is intentionally measured in requests here, because the
         # response header exposes request-rate telemetry. Token quotas are
         # tracked separately when a provider exposes reliable token limits.
-        reset_at = None
-        remaining = response.headers.get("x-ratelimit-remaining-requests")
-        reset_hint = response.headers.get("x-ratelimit-reset-requests")
-        if reset_hint:
-            metadata = {"reset_hint": reset_hint}
-        else:
-            metadata = {}
+        headers = response.headers
+        reset_at = reset_at_from_headers(headers)
+        remaining = headers.get("x-ratelimit-remaining-requests")
+        limit_value = headers.get("x-ratelimit-limit-requests")
+        metadata = {"model": body["model"], "usage": usage}
         if remaining is not None:
             metadata["remaining_requests"] = remaining
-        metadata.update({"model": body["model"], "usage": usage})
+        if limit_value is not None:
+            metadata["limit_requests"] = limit_value
         return ProviderResult(output=content, usage=1, reset_at=reset_at, metadata=metadata)
