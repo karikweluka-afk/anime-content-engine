@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
@@ -11,6 +12,12 @@ from app.database.database import connect
 from app.queue.queue import JobQueue
 
 router = APIRouter(prefix="/music", tags=["music"])
+
+
+class MusicCompilationRequest(BaseModel):
+    content_ids: list[str] = Field(min_length=2, max_length=50)
+    title: str = Field(min_length=1, max_length=100)
+    description: str = Field(default="", max_length=5000)
 
 
 class CharacterProfileRequest(BaseModel):
@@ -98,3 +105,40 @@ async def list_music_releases(limit: int = Query(default=50, ge=1, le=200), _aut
         item["metadata"] = json.loads(item.pop("metadata_json") or "{}")
         releases.append(item)
     return {"releases": releases}
+
+@router.post("/compile", status_code=202)
+async def compile_music(request: MusicCompilationRequest, _auth=Depends(require_api_key)):
+    if len(set(request.content_ids)) != len(request.content_ids):
+        raise HTTPException(status_code=422, detail="content_ids must be unique")
+    digest = hashlib.sha256(
+        (request.title + "|" + "|".join(sorted(request.content_ids))).encode("utf-8")
+    ).hexdigest()[:20]
+    job_id = JobQueue().enqueue(
+        "compile_music",
+        {
+            "content_ids": request.content_ids,
+            "title": request.title,
+            "description": request.description,
+        },
+        priority=65,
+        idempotency_key=f"compile-music:{digest}",
+        compute_class="heavy",
+    )
+    return {"ok": True, "job_id": job_id, "source_count": len(request.content_ids)}
+
+
+@router.get("/compilations")
+async def list_compilations(limit: int = Query(default=50, ge=1, le=200), _auth=Depends(require_api_key)):
+    with connect() as conn:
+        rows = conn.execute(
+            """SELECT id,title,status,metadata_json,created_at,updated_at
+               FROM content_items WHERE type='music_compilation'
+               ORDER BY created_at DESC LIMIT ?""",
+            (limit,),
+        ).fetchall()
+    compilations = []
+    for row in rows:
+        item = dict(row)
+        item["metadata"] = json.loads(item.pop("metadata_json") or "{}")
+        compilations.append(item)
+    return {"compilations": compilations}
