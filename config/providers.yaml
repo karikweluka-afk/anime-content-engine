@@ -91,6 +91,7 @@ providers:
       api_key_env: ELEVENLABS_API_KEY
       model: eleven_multilingual_v2
       pool_priority: 10
+      cost_tier: paid
     capacity: {}
 
   - id: playht
@@ -103,6 +104,7 @@ providers:
       api_key_env: PLAYHT_API_KEY
       user_id_env: PLAYHT_USER_ID
       pool_priority: 20
+      cost_tier: paid
     capacity: {}
 
   # Paid vocal-music fallback. Enable for monetized output only when the
@@ -112,11 +114,12 @@ providers:
     adapter: eleven_music
     capabilities: [music_generation]
     license_status: requires_review
-    enabled: true
+    enabled: false
     metadata:
       api_key_env: ELEVENLABS_API_KEY
       model: music_v2_5
       pool_priority: 20
+      cost_tier: paid
     capacity: {}
 
   - id: ace-step
@@ -124,11 +127,12 @@ providers:
     adapter: ace_step
     capabilities: [music_generation]
     license_status: requires_review
-    enabled: true
+    enabled: false
     metadata:
       base_url: http://127.0.0.1:8001
       api_key_env: ACESTEP_API_KEY
       pool_priority: 10
+      cost_tier: external_compute
     capacity: {}
 
   # Optional hosted image generation. Keep blocked from monetized publishing
