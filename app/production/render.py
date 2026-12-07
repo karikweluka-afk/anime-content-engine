@@ -11,7 +11,7 @@ class FFmpegRenderer:
         return shutil.which(self.ffmpeg) is not None
 
     def render(self, *, audio, visuals, output, width=1080, height=1920, fps=30,
-               visual_durations=None):
+               visual_durations=None, subtitle_path=None):
         """Render a vertical short from a timed sequence of distinct stills.
 
         A single path remains supported for callers that intentionally need one
@@ -50,12 +50,27 @@ class FFmpegRenderer:
             )
             labels.append(f"[{label}]")
         if len(labels) == 1:
-            filters.append(f"{labels[0]}null[vout]")
+            filters.append(f"{labels[0]}null[vbase]")
         else:
-            filters.append("".join(labels) + f"concat=n={len(labels)}:v=1:a=0[vout]")
+            filters.append("".join(labels) + f"concat=n={len(labels)}:v=1:a=0[vbase]")
+        video_label = "[vbase]"
+        if subtitle_path is not None:
+            subtitle_file = Path(subtitle_path).resolve()
+            if not subtitle_file.is_file():
+                raise ValueError("Subtitle file does not exist")
+            escaped = str(subtitle_file).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+            filters.append(
+                f"[vbase]subtitles=filename='{escaped}':"
+                "force_style='FontName=DejaVu Sans,FontSize=18,Outline=2,"
+                "Shadow=1,MarginV=150,Alignment=2'[vout]"
+            )
+            video_label = "[vout]"
+        else:
+            filters.append("[vbase]null[vout]")
+            video_label = "[vout]"
         cmd += [
             "-filter_complex", ";".join(filters),
-            "-map", "[vout]", "-map", f"{audio_index}:a:0",
+            "-map", video_label, "-map", f"{audio_index}:a:0",
             "-r", str(fps), "-shortest", "-c:v", "libx264",
             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
             "-movflags", "+faststart", str(output),
