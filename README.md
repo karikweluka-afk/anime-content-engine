@@ -322,4 +322,4 @@ Example request:
 }
 ```
 
-Use `GET /music/playlists` to monitor the remote playlist ID and per-video insertion state. If the playlist-creation request itself has an ambiguous network outcome, the engine marks it `creation_unknown` and deliberately refuses to create a duplicate; reconcile it in YouTube Studio before taking further action.
+Use `GET /music/playlists` to monitor the remote playlist ID and per-video insertion state. If playlist creation has an ambiguous network outcome, the engine marks it `creation_unknown` and refuses to create a duplicate. Find the playlist in YouTube Studio, verify that it belongs to the channel, then submit its ID to `POST /music/playlists/{playlist_id}/reconcile` to resume adding videos safely.

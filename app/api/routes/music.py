@@ -182,6 +182,38 @@ async def create_youtube_playlist(request: YouTubePlaylistRequest, _auth=Depends
     return {"ok": True, "playlist_id": playlist_id, "job_id": job_id, "item_count": len(request.content_ids)}
 
 
+
+class YouTubePlaylistReconcileRequest(BaseModel):
+    youtube_playlist_id: str = Field(min_length=5, max_length=128, pattern="^[A-Za-z0-9_-]+$")
+
+
+@router.post("/playlists/{playlist_id}/reconcile", status_code=202)
+async def reconcile_youtube_playlist(
+    playlist_id: str,
+    request: YouTubePlaylistReconcileRequest,
+    _auth=Depends(require_api_key),
+):
+    """Attach a playlist ID verified by the channel owner after an ambiguous create result."""
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM youtube_playlists WHERE id=?", (playlist_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Playlist record not found")
+        if row["status"] != "creation_unknown" or row["youtube_playlist_id"]:
+            raise HTTPException(status_code=409, detail="Only a playlist with an unknown creation outcome can be reconciled")
+        conn.execute(
+            """UPDATE youtube_playlists SET youtube_playlist_id=?,status='adding_items',
+               error=NULL,updated_at=datetime('now') WHERE id=? AND status='creation_unknown'""",
+            (request.youtube_playlist_id, playlist_id),
+        )
+    job_id = JobQueue().enqueue(
+        "create_youtube_playlist", {"playlist_id": playlist_id},
+        priority=60,
+        idempotency_key=f"youtube-playlist-reconcile:{playlist_id}:{request.youtube_playlist_id}",
+        compute_class="light",
+    )
+    return {"ok": True, "playlist_id": playlist_id, "youtube_playlist_id": request.youtube_playlist_id, "job_id": job_id}
+
+
 @router.get("/playlists")
 async def list_youtube_playlists(limit: int = Query(default=50, ge=1, le=200), _auth=Depends(require_api_key)):
     with connect() as conn:
