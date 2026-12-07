@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import os
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
@@ -68,6 +69,11 @@ async def plan_music(
     force: bool = Query(default=False),
     _auth=Depends(require_api_key),
 ):
+    if os.getenv("MUSIC_ENABLED", "0") != "1":
+        raise HTTPException(
+            status_code=409,
+            detail="Music generation is disabled until a no-cost commercial music provider is configured and explicitly enabled.",
+        )
     with connect() as conn:
         count = conn.execute("SELECT COUNT(*) AS n FROM character_profiles").fetchone()["n"]
     if not count:
