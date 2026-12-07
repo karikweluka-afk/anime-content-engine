@@ -108,3 +108,55 @@ def test_approval_records_rights_review_and_queues_publication(client):
     assert asset_metadata["rights_cleared"] is True
     assert job["type"] == "publish_youtube"
     assert job["status"] == "pending"
+
+
+
+def test_compilation_cannot_be_approved_before_source_tracks(client, tmp_path):
+    with connect() as conn:
+        for source_id in ("song-a", "song-b"):
+            conn.execute(
+                """INSERT INTO content_items
+                   (id,type,title,status,priority,spoiler_level,metadata_json,created_at,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (source_id, "music_longform", source_id, "ready_to_publish", 60, 0,
+                 json.dumps({"human_review_required": True, "copyright_status": "unverified",
+                             "third_party_content": True, "third_party_rights_cleared": False}),
+                 "now", "now"),
+            )
+        conn.execute(
+            """INSERT INTO content_items
+               (id,type,title,status,priority,spoiler_level,metadata_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?,?)""",
+            ("mix-review", "music_compilation", "Test compilation", "ready_to_publish", 60, 0,
+             json.dumps({"human_review_required": True, "copyright_status": "unverified",
+                         "copyright_scan_status": "requires_review", "third_party_content": True,
+                         "third_party_rights_cleared": False,
+                         "source_content_ids": ["song-a", "song-b"],
+                         "video_path": str(tmp_path / "mix.mp4")}),
+             "now", "now"),
+        )
+
+    payload = {
+        "decision": "approve",
+        "reviewer": "channel-owner",
+        "rights_status": "original",
+        "rights_evidence": "Reviewed the compilation and source track rights.",
+        "audience_classification": "not_made_for_kids",
+    }
+    first = client.post("/review/mix-review", json=payload, headers=headers())
+    assert first.status_code == 409
+    assert "Source track" in first.json()["detail"]
+
+    with connect() as conn:
+        for source_id in ("song-a", "song-b"):
+            conn.execute(
+                "UPDATE content_items SET metadata_json=? WHERE id=?",
+                (json.dumps({"human_review_required": False, "copyright_status": "original",
+                             "copyright_scan_status": "not_needed_original",
+                             "third_party_content": False, "third_party_rights_cleared": True,
+                             "policy_status": "pass"}), source_id),
+            )
+
+    second = client.post("/review/mix-review", json=payload, headers=headers())
+    assert second.status_code == 200
+    assert second.json()["decision"] == "approved"
