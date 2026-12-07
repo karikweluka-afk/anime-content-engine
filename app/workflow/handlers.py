@@ -478,6 +478,11 @@ class Workflow:
             CompilationEngine().compile(str(output_path), video_paths, target_seconds=mix_target_seconds)
         if not output_path.is_file() or output_path.stat().st_size == 0:
             raise RuntimeError("FFmpeg did not create the requested compilation")
+        mix_qa = LongformEngine(self.router).validate(
+            output_path, min_seconds=max(1, mix_target_seconds - 2),
+        )
+        if not mix_qa["ok"]:
+            raise RuntimeError("Music mix QA failed: " + "; ".join(mix_qa["errors"]))
 
         with connect() as conn:
             compilation = conn.execute(
