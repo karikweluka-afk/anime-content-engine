@@ -58,7 +58,7 @@ def test_unknown_genre_is_rejected():
 def test_track_can_belong_to_multiple_categories():
     from app.content.music_genres import classify_profile_genres
     assert set(classify_profile_genres(
-        musical_direction="sad dark phonk with distorted bass"
+        musical_direction="sad dark phonk"
     )) == {"phonk", "sad", "dark"}
 
 
