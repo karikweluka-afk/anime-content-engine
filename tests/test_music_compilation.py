@@ -6,7 +6,7 @@ import uuid
 import app.database.database as database
 from app.database.database import connect, initialize
 from app.providers.router import ResourceRouter
-from app.production.longform import CompilationEngine
+from app.production.longform import CompilationEngine, LongformEngine
 from app.workflow.handlers import Workflow
 
 
@@ -48,6 +48,7 @@ def test_music_compilation_creates_reviewable_release(tmp_path, monkeypatch):
         return str(output_path)
 
     monkeypatch.setattr(CompilationEngine, "compile", fake_compile)
+    monkeypatch.setattr(LongformEngine, "validate", lambda self, path, min_seconds=30: {"ok": True, "errors": [], "duration_seconds": min_seconds})
     workflow = Workflow(ResourceRouter())
     result = asyncio.run(workflow.compile_music({
         "payload": {
