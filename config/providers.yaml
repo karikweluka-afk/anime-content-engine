@@ -14,6 +14,20 @@ providers:
 
   # Groq exposes an OpenAI-compatible API. The actual limits are read from
   # response headers when the adapter is extended with account telemetry.
+  # Low-cost commercial fallback using the Apache-2.0 GPT-OSS 20B model.
+  - id: groq-gpt-oss-20b
+    kind: llm
+    adapter: groq
+    capabilities: [text_generation, research, scripting, fact_check]
+    license_status: commercial_ok
+    enabled: true
+    metadata:
+      api_key_env: GROQ_API_KEY
+      base_url: https://api.groq.com/openai/v1
+      model: openai/gpt-oss-20b
+      pool_priority: 35
+    capacity: {}
+
   - id: groq
     kind: llm
     adapter: groq
