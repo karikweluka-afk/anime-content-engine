@@ -4,6 +4,7 @@ from app.providers.llm.openai_compatible import OpenAICompatibleAdapter
 from app.providers.search.brave import BraveSearchAdapter
 from app.providers.tts.elevenlabs import ElevenLabsAdapter
 from app.providers.tts.playht import PlayHTAdapter
+from app.providers.tts.espeak import EspeakTTSAdapter
 from app.providers.music.ace_step import ACEStepAdapter
 from app.providers.music.http_music import HTTPMusicAdapter
 from app.providers.image.http_image import HTTPImageAdapter
@@ -24,6 +25,8 @@ def build_adapter(provider):
         return ElevenLabsAdapter(pid, meta.get("api_key_env", "ELEVENLABS_API_KEY"), meta.get("model", "eleven_multilingual_v2"))
     if adapter == "playht":
         return PlayHTAdapter(pid, meta.get("api_key_env", "PLAYHT_API_KEY"), meta.get("user_id_env", "PLAYHT_USER_ID"))
+    if adapter == "espeak":
+        return EspeakTTSAdapter(pid)
     if adapter == "ace_step":
         return ACEStepAdapter(pid, meta.get("base_url"), meta.get("api_key_env", "ACESTEP_API_KEY"))
     if adapter == "http_music":
