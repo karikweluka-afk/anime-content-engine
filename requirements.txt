@@ -5,3 +5,4 @@ pydantic-settings
 httpx
 PyYAML
 python-multipart
+Pillow
