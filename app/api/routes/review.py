@@ -27,7 +27,9 @@ class ReviewDecision(BaseModel):
     ai_disclosed: bool = False
 
 
-def _video_path(conn, content_id: str, content_type: str):
+def _video_path(conn, content_id: str, content_type: str, metadata: dict | None = None):
+    if content_type == "music_compilation":
+        return (metadata or {}).get("video_path")
     if content_type == "music_longform":
         row = conn.execute(
             "SELECT video_path FROM longform_videos WHERE content_id=?",
@@ -70,7 +72,7 @@ async def pending_reviews(
                 "updated_at": item["updated_at"],
                 "narration": meta.get("narration"),
                 "lyrics": meta.get("lyrics"),
-                "video_path": _video_path(conn, item["id"], item["type"]),
+                "video_path": _video_path(conn, item["id"], item["type"], meta),
                 "copyright_status": meta.get("copyright_status"),
                 "copyright_scan_status": meta.get("copyright_scan_status"),
                 "third_party_content": meta.get("third_party_content", False),
@@ -111,7 +113,7 @@ async def decide_review(
                     status_code=422,
                     detail="Required synthetic/altered-content disclosure must be confirmed before approval",
                 )
-            video_path = _video_path(conn, content_id, row["type"])
+            video_path = _video_path(conn, content_id, row["type"], meta)
             if not video_path:
                 raise HTTPException(status_code=409, detail="No rendered video is attached to this content item")
 
