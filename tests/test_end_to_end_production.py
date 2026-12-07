@@ -64,3 +64,21 @@ def test_media_resource_pool_is_consumed_once_per_asset(tmp_path):
     with database.connect() as conn:
         rows = conn.execute("select provider_id, remaining from provider_capacity order by provider_id").fetchall()
     assert [(r["provider_id"], r["remaining"]) for r in rows] == [("image", 4.0), ("tts", 4.0)]
+
+
+
+def test_short_uses_multiple_distinct_scene_images_when_script_allows(tmp_path):
+    text = (
+        "The hero enters the abandoned station and notices fresh footprints. "
+        "A hidden signal activates the old security system and seals the exits. "
+        "The rival appears above the platform and reveals the real objective. "
+        "The hero changes tactics and escapes as the station begins to collapse."
+    )
+    result = asyncio.run(
+        ProductionEngine(_router(), work_dir=tmp_path).produce_short(
+            "multi-scene-short", text, target_seconds=20
+        )
+    )
+    assert result["state"] == "ready_to_publish"
+    assert len(result["visual_paths"]) >= 2
+    assert all(Path(path).is_file() for path in result["visual_paths"])
