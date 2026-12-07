@@ -19,7 +19,7 @@ class LongformEngine:
         pid,res=await self.router.execute('music_generation',{'prompt':prompt,'lyrics':lyrics,'duration':duration,'output_path':str(out),'content_id':content_id,'_resource_units':1},commercial_only=True)
         if not out.exists() or out.stat().st_size < 1024: raise RuntimeError('Music provider returned invalid/empty audio')
         actual=self._probe(out)
-        aid=self.assets.register('music',out,license_status='commercial_ok',metadata={'provider_id':pid,'content_id':content_id,'character':character,'anime':anime,'rights_cleared':True,'rights_basis':'provider_commercial_license_verified','third_party_content':False,'ai_generated':True,'ai_realistic':False})
+        aid=self.assets.register('music',out,license_status='commercial_ok',metadata={'provider_id':pid,'content_id':content_id,'character':character,'anime':anime,'rights_cleared':False,'rights_basis':'character_ip_review_required','third_party_content':True,'third_party_rights_cleared':False,'ai_generated':True,'ai_realistic':False})
         now=datetime.now(timezone.utc).isoformat()
         with connect() as c:
             c.execute('''INSERT INTO songs(id,content_id,title,character,anime,lyrics,prompt,duration_seconds,provider_id,audio_asset_id,status,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -30,7 +30,7 @@ class LongformEngine:
         out=self._dir(content_id)/'thumbnail.png'
         pid,res=await self.router.execute('image_generation', {'prompt':prompt,'output_path':str(out),'content_id':content_id,'_resource_units':1}, commercial_only=True)
         if not out.exists() or out.stat().st_size < 100: raise RuntimeError('Image provider returned invalid thumbnail')
-        aid=self.assets.register('thumbnail',out,license_status='commercial_ok',metadata={'provider_id':pid,'content_id':content_id,'rights_cleared':True,'rights_basis':'provider_commercial_license_verified','third_party_content':False,'ai_generated':True,'ai_realistic':False})
+        aid=self.assets.register('thumbnail',out,license_status='commercial_ok',metadata={'provider_id':pid,'content_id':content_id,'rights_cleared':False,'rights_basis':'character_ip_review_required','third_party_content':True,'third_party_rights_cleared':False,'ai_generated':True,'ai_realistic':False})
         return {'path':str(out),'asset_id':aid,'provider_id':pid}
 
     def render_visualizer(self, content_id, audio_path, *, image_path, title='', output_name='longform.mp4'):
