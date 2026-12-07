@@ -148,7 +148,7 @@ The authenticated API exposes the long-form music catalog and production queue:
 - `POST /music/playlists` — create a YouTube playlist from 1–50 already-published music releases.
 - `GET /music/playlists` — inspect playlist creation and item-insertion status.
 
-Authenticated API routes require `X-API-Key: $ACE_API_KEY`. Music scheduling is disabled by default. After a no-cost commercial music provider is configured and tested, set `MUSIC_ENABLED=1`; then configure `MUSIC_POLL_SECONDS` and `MUSIC_BATCH_LIMIT`. Set `MUSIC_REPEAT_RELEASES=1` to generate a new version for existing character profiles on each scheduled pass; the default `0` creates only the first release per profile.
+Authenticated API routes require `X-API-Key: $ACE_API_KEY`. The no-cost `procedural-music` provider is configured locally and needs no API key, GPU, subscription or hosted quota; it generates instrumental tracks only. Music scheduling remains disabled by default. After deployment, create and review the character profiles and test a sample, then set `MUSIC_ENABLED=1`; configure `MUSIC_POLL_SECONDS` and `MUSIC_BATCH_LIMIT` as needed. This does not enable paid providers. Set `MUSIC_REPEAT_RELEASES=1` to generate a new version for existing character profiles on each scheduled pass; the default `0` creates only the first release per profile.
 
 Example profile request:
 
