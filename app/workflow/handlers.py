@@ -181,15 +181,15 @@ class Workflow:
         with connect() as conn:
             conn.execute("UPDATE content_items SET metadata_json=?,updated_at=datetime('now') WHERE id=?",(json.dumps({**meta,"lyrics":lyrics},sort_keys=True),cid))
         result=await self.music.create_song(profile,lyrics=lyrics,title=item["title"],duration=int(os.getenv("MUSIC_DEFAULT_DURATION", "180")),content_id=cid)
-        image=await self.music.engine.create_thumbnail(cid,prompt=f"Cinematic original album artwork inspired by {profile.character} from {profile.anime}; {profile.aesthetic}; no text")
+        image=await self.music.engine.create_thumbnail(cid,prompt=f"Create distinct original symbolic album artwork exploring themes associated with {profile.character} from {profile.anime}; aesthetic: {profile.aesthetic}. Do not depict the named character, copy any costume, face, logo, emblem, recognizable scene, or existing artwork. Use an original visual metaphor and no text.")
         video=self.music.engine.render_visualizer(cid,result["audio_path"],image_path=image["path"])
         qa=self.music.engine.validate(video["video_path"],min_seconds=max(30,int(os.getenv("MUSIC_MIN_SECONDS","60"))))
         if not qa["ok"]:
             exc=RuntimeError("Long-form music QA failed: "+"; ".join(qa["errors"])); exc.retryable=False; raise exc
         with connect() as conn:
             meta.update({"lyrics":lyrics,"music_result":result,"thumbnail":image,"video":video,
-                         "copyright_status":"original","copyright_scan_status":"not_needed_original","third_party_content":False,"third_party_rights_cleared":True,
-                         "policy_status":"pass","audience_classification":"not_made_for_kids","spam_risk":False,"deceptive_risk":False,"human_review_required":False,
+                         "copyright_status":"unverified","copyright_scan_status":"requires_review","third_party_content":True,"third_party_rights_cleared":False,
+                         "policy_status":"pass","audience_classification":"not_made_for_kids","spam_risk":False,"deceptive_risk":False,"human_review_required":True,
                          "ai_disclosure_required":False})
             conn.execute("UPDATE content_items SET status='ready_to_publish',metadata_json=?,updated_at=datetime('now') WHERE id=?",(json.dumps(meta,sort_keys=True),cid))
         from app.queue.queue import JobQueue
