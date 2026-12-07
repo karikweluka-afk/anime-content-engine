@@ -1,0 +1,99 @@
+"""Authenticated API for managing character-driven music production."""
+from __future__ import annotations
+
+import json
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.api.auth import require_api_key
+from app.content.music_catalog import CharacterProfile, CharacterStore
+from app.database.database import connect
+from app.queue.queue import JobQueue
+
+router = APIRouter(prefix="/music", tags=["music"])
+
+
+class CharacterProfileRequest(BaseModel):
+    character: str = Field(min_length=1, max_length=120)
+    anime: str = Field(min_length=1, max_length=120)
+    personality: str = Field(min_length=1, max_length=4000)
+    story: str = Field(min_length=1, max_length=6000)
+    relationships: str = Field(default="", max_length=3000)
+    emotional_state: str = Field(default="", max_length=2000)
+    aesthetic: str = Field(default="", max_length=2000)
+    musical_direction: str = Field(default="", max_length=3000)
+    primary_instruments: list[str] | None = None
+    supporting_instruments: list[str] | None = None
+    textures: list[str] | None = None
+    excluded_instruments: list[str] | None = None
+    tags: list[str] | None = None
+
+
+@router.get("/characters")
+async def list_characters(_auth=Depends(require_api_key)):
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM character_profiles ORDER BY anime, character"
+        ).fetchall()
+    result = []
+    json_fields = (
+        "primary_instruments_json", "supporting_instruments_json",
+        "textures_json", "excluded_instruments_json", "tags_json",
+    )
+    for row in rows:
+        item = dict(row)
+        for field in json_fields:
+            item[field.removesuffix("_json")] = json.loads(item.pop(field) or "[]")
+        result.append(item)
+    return {"characters": result}
+
+
+@router.post("/characters", status_code=201)
+async def upsert_character(request: CharacterProfileRequest, _auth=Depends(require_api_key)):
+    profile = CharacterProfile(**request.model_dump())
+    profile_id = CharacterStore().upsert(profile)
+    return {"ok": True, "id": profile_id, "character": profile.character, "anime": profile.anime}
+
+
+@router.post("/plan", status_code=202)
+async def plan_music(
+    limit: int = Query(default=3, ge=1, le=20),
+    _auth=Depends(require_api_key),
+):
+    with connect() as conn:
+        count = conn.execute("SELECT COUNT(*) AS n FROM character_profiles").fetchone()["n"]
+    if not count:
+        raise HTTPException(
+            status_code=409,
+            detail="Add at least one character profile before scheduling music production",
+        )
+    job_id = JobQueue().enqueue(
+        "plan_music",
+        {"limit": limit},
+        priority=70,
+        idempotency_key=None,
+        compute_class="light",
+    )
+    return {"ok": True, "job_id": job_id, "profiles_available": count, "limit": limit}
+
+
+@router.get("/releases")
+async def list_music_releases(limit: int = Query(default=50, ge=1, le=200), _auth=Depends(require_api_key)):
+    with connect() as conn:
+        rows = conn.execute(
+            """SELECT c.id, c.title, c.status, c.metadata_json, c.created_at, c.updated_at,
+                      v.video_path, v.duration_seconds, v.status AS video_status,
+                      s.audio_asset_id, s.provider_id
+               FROM content_items c
+               LEFT JOIN longform_videos v ON v.content_id=c.id
+               LEFT JOIN songs s ON s.content_id=c.id
+               WHERE c.type='music_longform'
+               ORDER BY c.created_at DESC LIMIT ?""",
+            (limit,),
+        ).fetchall()
+    releases = []
+    for row in rows:
+        item = dict(row)
+        item["metadata"] = json.loads(item.pop("metadata_json") or "{}")
+        releases.append(item)
+    return {"releases": releases}
