@@ -51,7 +51,7 @@ The worker registers one calendar-month schedule per configured genre when `YOUT
 
 - **Moods:** sad, heartbreak, chill, romantic, nostalgic, dark, horror
 - **Listening purposes:** party, motivation, workout, focus, sleep
-- **Styles:** lo-fi, ambient, phonk, trap, hip-hop, rap, rock, metal, orchestral, cinematic, electronic, jazz, Afrobeat, reggae, pop, acoustic, plus other/unclassified
+- **Styles:** lo-fi, ambient, phonk, trap, hip-hop, rap, rock, metal, orchestral, cinematic, electronic, jazz, Afrobeat, reggae, pop, acoustic, R&B, soul, drill, country, funk, disco, reggaeton, classical, plus other/unclassified
 
 Use `MUSIC_MIX_GENRES` to schedule any comma-separated subset. The default configuration schedules the full taxonomy. Character profiles can set an explicit primary category through a `genre:<category>` tag (for example, `genre:phonk`, `genre:lo-fi`, or `genre:afrobeat`). Common aliases such as `hip-hop` and `lofi` are normalized automatically. Without an explicit tag, Python classifies the profile from its tags, musical direction, emotional state, aesthetic, personality and story using deterministic weighted keyword matching. It does not spend an LLM call on genre classification. Profiles with no clear signal are placed in `other`, rather than incorrectly defaulting to motivation.
 
