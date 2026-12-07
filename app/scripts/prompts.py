@@ -2,6 +2,10 @@ import json
 import re
 
 
+def _compact_excerpt(text):
+    return re.sub(r"\\s+", " ", str(text or "")[:1800])
+
+
 def build_script_prompt(brief, research_package):
     facts = research_package.get("facts", [])
     sources = research_package.get("event", {}).get("sources", [])
