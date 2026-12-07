@@ -225,3 +225,8 @@ The provider pool now includes two local fallbacks so a missing hosted API key o
 - `procedural-art` uses Pillow to create original abstract manga/editorial backgrounds locally. It has no external quota and avoids depicting named characters, costumes, logos, or recognizable scenes. It is a deterministic visual fallback, not an AI diffusion model.
 
 The Oracle installer installs `espeak-ng`; Pillow is installed from `requirements.txt`. Hosted providers remain higher priority when their commercial-use status is explicitly approved.
+
+
+## Free text-generation route
+
+The configured `openrouter-gemma4-free` provider pins `google/gemma-4-26b-a4b-it:free`, rather than the changing `openrouter/free` model pool. Gemma 4 is published under Apache-2.0; OpenRouter currently lists this exact model variant at zero token price. The free endpoint is rate-limited (currently 20 requests/minute and 50 requests/day before the account has purchased credits), so treat the quota as a ceiling, not a guaranteed service level. The generic `openrouter-free`, Gemini, and Groq entries remain `requires_review` because their model/provider terms or free-tier data policies depend on the selected endpoint. Review the exact model and provider terms before enabling them as commercial fallbacks.
