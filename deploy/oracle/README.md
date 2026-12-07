@@ -43,7 +43,7 @@ python scripts/provider_probe.py
 The non-live provider probe reports which adapters have credentials. Do not expose port 8080 to the public internet; use an SSH tunnel:
 
 ```powershell
-ssh -i "$env:USERPROFILE\.ssh\anime-engine-oracle" -L 8080:127.0.0.1:8080 ubuntu@YOUR_ORACLE_PUBLIC_IP
+ssh -L 8080:127.0.0.1:8080 ubuntu@YOUR_ORACLE_PUBLIC_IP
 ```
 
 Then browse to `http://127.0.0.1:8080/docs` locally. If your SSH key is not loaded in the agent or a default SSH location, add `-i /path/to/private-key`; never paste the private key into chat.

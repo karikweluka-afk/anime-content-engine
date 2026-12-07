@@ -21,15 +21,15 @@ if [[ "$(id -un)" != "$APP_USER" ]]; then
   exit 1
 fi
 
-chmod 600 .env
-python3 scripts/validate_config.py
-
 if [[ ! -f .env ]]; then
   cp .env.example .env
   chmod 600 .env
   echo "Created .env from .env.example. Set ACE_API_KEY and provider/YouTube credentials, then rerun this installer." >&2
   exit 1
 fi
+
+chmod 600 .env
+python3 scripts/validate_config.py
 
 API_KEY="$(sed -n 's/^ACE_API_KEY=//p' .env | tail -n 1)"
 if [[ -z "$API_KEY" || "$API_KEY" == "replace-with-a-long-random-secret" || ${#API_KEY} -lt 32 ]]; then
