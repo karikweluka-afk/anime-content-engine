@@ -16,7 +16,11 @@ async def main():
     scheduler.register_interval('content-planner', 'plan_content', {'limit': 20}, int(os.getenv('PLANNER_POLL_SECONDS', '1800')), priority=85)
     if os.getenv("MUSIC_ENABLED", "0") == "1":
         scheduler.register_interval('music-planner', 'plan_music', {'limit': int(os.getenv('MUSIC_BATCH_LIMIT', '3')), 'force': os.getenv('MUSIC_REPEAT_RELEASES', '0') == '1'}, int(os.getenv('MUSIC_POLL_SECONDS', '86400')), priority=70)
-        if channel_id:
+        oauth_ready = (
+            bool(os.getenv("YOUTUBE_REFRESH_TOKEN") and os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET"))
+            or os.path.exists("data/secrets/youtube_token.json")
+        )
+        if channel_id and oauth_ready:
             from app.content.music_genres import GENRES
             configured_genres = [
                 item.strip().lower().replace("-", "_")
