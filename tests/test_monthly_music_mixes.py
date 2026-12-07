@@ -94,6 +94,22 @@ def test_monthly_mix_selects_only_top_viewed_published_tracks_in_requested_genre
     metadata = json.loads(row["metadata_json"])
     assert metadata["genre"] == "sad"
     assert metadata["mix_month"] == "2026-12"
+    assert result["playlist_id"]
+    assert result["playlist_status"] == "queued"
+    with connect() as conn:
+        playlist = conn.execute(
+            "SELECT title,privacy_status,status,content_ids_json FROM youtube_playlists WHERE id=?",
+            (result["playlist_id"],),
+        ).fetchone()
+        playlist_job = conn.execute(
+            "SELECT idempotency_key FROM jobs WHERE type='create_youtube_playlist' AND idempotency_key=?",
+            (f"monthly-youtube-playlist:{result['playlist_id']}",),
+        ).fetchone()
+    assert playlist["title"] == "Sad Music — Top Anime Music — 2026-12"
+    assert playlist["privacy_status"] == "private"
+    assert playlist["status"] == "queued"
+    assert len(json.loads(playlist["content_ids_json"])) == 10
+    assert playlist_job is not None
 
 
 def test_monthly_mix_skips_when_genre_catalog_is_too_short(tmp_path, monkeypatch):
