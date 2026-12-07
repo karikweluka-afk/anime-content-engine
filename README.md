@@ -146,7 +146,7 @@ The authenticated API exposes the long-form music catalog and production queue:
 - `POST /music/compile` — combine 2–50 rendered music videos into a long-form compilation.
 - `GET /music/compilations` — inspect compilation status.
 
-All routes require `X-API-Key: $ACE_API_KEY`. The worker schedules a daily `plan_music` pass; configure `MUSIC_POLL_SECONDS` and `MUSIC_BATCH_LIMIT` to change the interval and batch size. Set `MUSIC_REPEAT_RELEASES=1` to generate a new version for existing character profiles on each scheduled pass; the default `0` creates only the first release per profile.
+Authenticated API routes require `X-API-Key: $ACE_API_KEY`. Music scheduling is disabled by default. After a no-cost commercial music provider is configured and tested, set `MUSIC_ENABLED=1`; then configure `MUSIC_POLL_SECONDS` and `MUSIC_BATCH_LIMIT`. Set `MUSIC_REPEAT_RELEASES=1` to generate a new version for existing character profiles on each scheduled pass; the default `0` creates only the first release per profile.
 
 Example profile request:
 
@@ -240,7 +240,7 @@ The configured `openrouter-gemma4-free` provider pins `google/gemma-4-26b-a4b-it
 
 ## Long-form music inference requirement
 
-Long-form vocal music currently uses the ACE-Step adapter. It expects an ACE-Step API server at `ACESTEP_BASE_URL` (default `http://127.0.0.1:8001`); the environment value overrides the YAML default so a separately hosted GPU endpoint can be used. The Oracle Always Free micro instance is a controller/worker host, not a practical GPU music-inference machine. Do not expect vocal-song jobs to complete until a compatible ACE-Step inference endpoint is online and its model/output licensing has been reviewed. The local TTS and procedural-image fallbacks do not replace a vocal music model.
+There is currently no verified, permanently free commercial API for vocal music generation in the configured pool, and the Oracle Always Free VM has no GPU. To avoid unexpected charges or failed scheduled jobs, both ACE-Step external compute and hosted paid music generation are disabled, and `MUSIC_ENABLED=0` by default. The music profile and compilation workflows are implemented, but automatic song generation stays off until a genuinely free commercial provider is available and reviewed. Do not enable an external GPU endpoint or paid provider without an explicit budget decision.
 
 
 Compilation request example:
@@ -256,11 +256,11 @@ Compilation request example:
 Compilations are also held for human rights and audience review before YouTube upload.
 
 
-## Optional hosted vocal music provider
+## Paid-provider safety guard
 
-A second long-form music adapter, `eleven-music`, uses the official Eleven Music API with `music_v2_5` composition plans, section-level lyrics and durations. It supports vocal generation and up to five-minute tracks. The API is available to paid ElevenLabs subscribers; commercial rights depend on the active subscription tier. Its provider entry therefore remains `requires_review` by default. Set `ELEVENLABS_API_KEY`, confirm the subscription's commercial-use grant, then change only this provider's `license_status` to `commercial_ok` if the plan permits the intended YouTube use. The API's free website access is not the same as API access.
+Paid TTS and music providers carry `cost_tier: paid`; ACE-Step carries `cost_tier: external_compute`. The provider manager does not attach these adapters unless `ALLOW_PAID_PROVIDERS=1`. The default is `0`, and the Eleven Music and ACE-Step music entries are additionally disabled in provider configuration. Enabling a paid provider therefore requires multiple deliberate configuration changes; no paid API or external GPU job should run by default.
 
-The adapter is a paid fallback behind ACE-Step. It does not remove the requirement to review character-related rights or the final release before publication.
+An Eleven Music adapter is retained for future use, but it is disabled and requires a paid subscription plus a separate commercial-rights review. It is not part of the no-cost baseline.
 
 
 ## Free and low-cost text-generation fallbacks
