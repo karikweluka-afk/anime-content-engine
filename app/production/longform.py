@@ -65,7 +65,25 @@ class LongformEngine:
             c.execute('''INSERT INTO longform_videos(id,song_id,content_id,video_path,duration_seconds,status,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(content_id) DO UPDATE SET video_path=excluded.video_path,duration_seconds=excluded.duration_seconds,status=excluded.status,updated_at=excluded.updated_at''', (str(uuid.uuid4()),sid,content_id,str(out),duration,'rendered','{}',now,now))
         return {'video_path':str(out),'duration_seconds':duration}
     def validate(self, video_path, *, min_seconds=30):
-        d=self._probe(video_path); return {'ok':d>=min_seconds,'duration_seconds':d,'errors':[] if d>=min_seconds else ['long-form video is shorter than minimum duration']}
+        d = self._probe(video_path)
+        errors = []
+        if d < min_seconds:
+            errors.append('long-form video is shorter than minimum duration')
+        probe = subprocess.run(
+            ['ffprobe','-v','error','-show_entries','stream=codec_type,width,height',
+             '-of','json',str(video_path)],
+            capture_output=True,text=True,check=True,
+        )
+        streams = json.loads(probe.stdout).get('streams', [])
+        videos = [s for s in streams if s.get('codec_type') == 'video']
+        audios = [s for s in streams if s.get('codec_type') == 'audio']
+        if len(videos) != 1:
+            errors.append('long-form visualizer must contain exactly one video stream')
+        elif int(videos[0].get('width', 0)) <= int(videos[0].get('height', 0)):
+            errors.append('long-form music video must use landscape orientation')
+        if not audios:
+            errors.append('long-form music video has no audio stream')
+        return {'ok':not errors,'duration_seconds':d,'errors':errors}
 
 class CompilationEngine:
     def __init__(self, work_dir='data/longform'):
