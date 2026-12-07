@@ -298,6 +298,10 @@ async def reconcile_publication(
             )
             return {"ok": True, "content_id": content_id, "status": "published", "video_id": request.video_id}
 
+        if content_meta.get("human_review_required", True):
+            raise HTTPException(status_code=409, detail="Content must pass human review before a retry can be queued")
+        if content_meta.get("copyright_status") not in {"original", "cleared"} or content_meta.get("policy_status") != "pass":
+            raise HTTPException(status_code=409, detail="Content rights and policy review are not complete")
         video_path = _video_path(conn, content_id, row["type"], content_meta)
         if not video_path or not Path(video_path).is_file():
             raise HTTPException(status_code=409, detail="The rendered video file is unavailable for a safe retry")
