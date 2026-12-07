@@ -7,6 +7,7 @@ from app.providers.tts.playht import PlayHTAdapter
 from app.providers.music.ace_step import ACEStepAdapter
 from app.providers.music.http_music import HTTPMusicAdapter
 from app.providers.image.http_image import HTTPImageAdapter
+from app.providers.image.procedural import ProceduralImageAdapter
 
 
 def build_adapter(provider):
@@ -29,4 +30,6 @@ def build_adapter(provider):
         return HTTPMusicAdapter(pid, meta["base_url"], meta.get("api_key_env"), meta.get("generate_path", "/generate"), meta.get("poll_path", "/result"))
     if adapter == "http_image":
         return HTTPImageAdapter(pid, meta["base_url"], meta.get("path", "/generate"), meta.get("api_key_env"), default_model=meta.get("model"))
+    if adapter == "procedural_image":
+        return ProceduralImageAdapter(pid)
     raise ValueError(f"Unknown provider adapter: {adapter}")
