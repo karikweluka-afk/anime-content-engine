@@ -110,6 +110,9 @@ async def generate_script(job, router: ResourceRouter):
     allowed_sources = {s["id"] for s in sources}
     allowed_facts = {f.get("id") for f in facts if f.get("id")}
     claims = parsed.get("claims") or []
+    if not isinstance(claims, list):
+        claims = []
+        parsed["claims"] = claims
     # Provider outputs may refer to source/fact IDs. Unknown IDs are rejected;
     # this prevents an LLM from fabricating evidence identifiers.
     if parsed.get("legacy_unstructured"):
@@ -120,7 +123,7 @@ async def generate_script(job, router: ResourceRouter):
         qa = validate_script(parsed.get("narration", ""), brief.target_seconds)
     else:
         qa = validate_script(parsed.get("narration", ""), brief.target_seconds, claims=claims, source_ids=allowed_sources, fact_ids=allowed_facts, source_texts={s["id"]: s.get("raw_text", "") for s in sources})
-    evidence_complete = bool(claims) and not parsed.get("legacy_unstructured", False) and all((c.get("source_ids") or c.get("fact_ids")) and c.get("evidence") for c in claims)
+    evidence_complete = bool(claims) and not parsed.get("legacy_unstructured", False) and all(isinstance(c, dict) and (c.get("source_ids") or c.get("fact_ids")) and c.get("evidence") for c in claims)
     if not qa.approved:
         raise RuntimeError("Script QA failed: " + "; ".join(qa.issues))
     return {

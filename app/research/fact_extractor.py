@@ -63,15 +63,16 @@ class FactExtractor:
                     if not isinstance(quote, str):
                         continue
                     quote = quote.strip()
-                    if len(quote) < 8 or not any(
-                        quote.lower() in (allowed[source_id].get("raw_text") or "").lower()
-                        for source_id in ids
-                    ):
+                    matching_ids = [
+                        source_id for source_id in ids
+                        if quote.lower() in (allowed[source_id].get("raw_text") or "").lower()
+                    ]
+                    if len(quote) < 8 or not matching_ids:
                         continue
                     subject, predicate, obj = item["subject"], item["predicate"], item["object"]
                     if not all(isinstance(value, str) and value.strip() for value in (subject, predicate, obj)):
                         continue
-                    valid.append(ExtractedFact(subject.strip(), predicate.strip(), obj.strip(), max(0.0, min(1.0, float(item.get("confidence", 0.5)))), ids, quote))
+                    valid.append(ExtractedFact(subject.strip(), predicate.strip(), obj.strip(), max(0.0, min(1.0, float(item.get("confidence", 0.5)))), matching_ids, quote))
                 if valid:
                     return valid
             except Exception:
