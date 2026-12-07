@@ -38,7 +38,7 @@ def build_worker():
     publisher = None
     if os.getenv('YOUTUBE_REFRESH_TOKEN') or os.path.exists('data/secrets/youtube_token.json'):
         publisher = YouTubeResumableUploader()
-    worker = Worker(concurrency=int(os.getenv('WORKER_CONCURRENCY', '2')))
+    worker = Worker(concurrency=int(os.getenv('WORKER_CONCURRENCY', '1')))
     workflow = Workflow(router, publisher=publisher, monitor=build_monitor(), analytics_client=YouTubeAnalyticsClient(), analytics_store=AnalyticsStore())
     workflow.register(worker)
     return worker
