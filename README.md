@@ -268,3 +268,22 @@ The adapter is a paid fallback behind ACE-Step. It does not remove the requireme
 When the free OpenRouter Gemma 4 quota is exhausted, `groq-gpt-oss-20b` provides a second hosted route using `openai/gpt-oss-20b`. Groq offers a Free tier; upgrading to its Developer tier requires a payment method and changes the service to pay-as-you-go. The GPT-OSS model is Apache-2.0 and may be used commercially subject to the model usage policy. On the paid Developer tier, Groq currently lists 30 requests/minute and 1,000 requests/day for this model, with published pricing around $0.075 per million input tokens and $0.30 per million output tokens. Do not assume those Developer-tier limits or prices describe the Free tier: check the account's live [rate limits](https://console.groq.com/docs/rate-limits) and [billing FAQ](https://console.groq.com/docs/billing-faqs). The model license is documented by [OpenAI](https://help.openai.com/en/articles/11870455-openai-open-weight-models-gpt-oss).
 
 The router can fall through to Groq after an OpenRouter rate-limit response when both API keys are configured. Groq states that inputs and outputs may be retained for 30 days unless eligible zero-data-retention controls or another agreement applies; these prompts contain public-source research and original scripts, not secrets. See the [Groq data-retention FAQ](https://trust.groq.com/faq).
+
+
+## YouTube OAuth bootstrap (Windows PowerShell)
+
+Do the one-time Google OAuth consent locally, not on the Oracle server:
+
+1. In Google Cloud, enable **YouTube Data API v3** and **YouTube Analytics API**, configure the OAuth consent screen, and create a **Desktop app** OAuth client.
+2. In PowerShell, from the repository root, set the client credentials and run the bootstrap:
+
+```powershell
+$env:GOOGLE_CLIENT_ID = "your-desktop-client-id"
+$env:GOOGLE_CLIENT_SECRET = "your-desktop-client-secret"
+python scripts/youtube_auth.py
+```
+
+3. Complete consent in the browser. The script writes `data/secrets/youtube_token.json`.
+4. Copy only the `refresh_token` value into `YOUTUBE_REFRESH_TOKEN` in the Oracle `.env` file using a secure method. Do not commit the token file or send credentials in chat. The cloud worker refreshes access tokens automatically.
+
+The OAuth scopes cover video upload and read-only YouTube Analytics. Playlist creation is not currently part of this release.
