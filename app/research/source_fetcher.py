@@ -75,16 +75,19 @@ def _is_public_host(host: str) -> bool:
         return False
     try:
         addresses = socket.getaddrinfo(host, None)
-    except socket.gaierror:
-        return True  # DNS failure is handled by the HTTP request.
+    except OSError:
+        # Fail closed: do not let the HTTP client perform a second DNS lookup
+        # after a transient resolver failure (a DNS-rebinding SSRF vector).
+        return False
+    if not addresses:
+        return False
     for item in addresses:
         addr = item[4][0]
         try:
-            ip = ipaddress.ip_address(addr)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            if not ipaddress.ip_address(addr).is_global:
                 return False
         except ValueError:
-            continue
+            return False
     return True
 
 
