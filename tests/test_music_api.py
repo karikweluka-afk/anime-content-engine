@@ -9,6 +9,7 @@ from app.main import app
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "DEFAULT_DB", tmp_path / "engine.db")
     monkeypatch.setenv("ACE_API_KEY", "test-key")
+    monkeypatch.setenv("MUSIC_ENABLED", "1")
     with TestClient(app) as test_client:
         yield test_client
 
@@ -66,3 +67,11 @@ def test_music_release_and_compilation_lists_are_available(client):
     assert releases.json()["releases"] == []
     assert compilations.status_code == 200
     assert compilations.json()["compilations"] == []
+
+
+
+def test_music_generation_is_disabled_without_explicit_enablement(client, monkeypatch):
+    monkeypatch.setenv("MUSIC_ENABLED", "0")
+    response = client.post("/music/plan?limit=1", headers=auth())
+    assert response.status_code == 409
+    assert "disabled" in response.json()["detail"]
