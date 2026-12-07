@@ -163,6 +163,8 @@ class Workflow:
 
 
     async def plan_music(self, job):
+        if os.getenv("MUSIC_ENABLED", "0") != "1":
+            return {"status": "disabled", "reason": "MUSIC_ENABLED is not set to 1"}
         payload = job.get("payload", {})
         limit = int(payload.get("limit", 5))
         force = bool(payload.get("force", False))
@@ -189,6 +191,8 @@ class Workflow:
         return created
 
     async def produce_music(self, job):
+        if os.getenv("MUSIC_ENABLED", "0") != "1":
+            return {"status": "disabled", "reason": "MUSIC_ENABLED is not set to 1"}
         cid=job["payload"]["content_id"]
         with connect() as conn:
             item=conn.execute("SELECT * FROM content_items WHERE id=?",(cid,)).fetchone()
