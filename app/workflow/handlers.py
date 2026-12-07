@@ -20,6 +20,7 @@ from app.production.longform import LongformEngine, CompilationEngine
 from app.publishing.gate import PublishGate
 import re
 from datetime import datetime
+from pathlib import Path
 
 def _safe_music_id(anime, character):
     def slug(value):
