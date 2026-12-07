@@ -147,3 +147,63 @@ async def test_workflow_persists_playlist_and_item_progress():
     assert [(row["content_item_id"], row["position"], row["status"]) for row in items] == [
         ("music-a", 0, "added"), ("music-b", 1, "added")
     ]
+
+@pytest.mark.asyncio
+async def test_playlist_creation_transport_error_is_marked_unknown(monkeypatch):
+    import httpx
+    from app.youtube.uploader import PlaylistMutationOutcomeUnknown
+
+    class OAuth:
+        async def access_token(self):
+            return "token"
+
+    uploader = YouTubeResumableUploader(oauth=OAuth())
+
+    async def fail(*args, **kwargs):
+        raise httpx.ConnectError("connection lost")
+
+    monkeypatch.setattr(uploader, "_playlist_request", fail)
+    with pytest.raises(PlaylistMutationOutcomeUnknown) as error:
+        await uploader.create_playlist("Mix")
+    assert error.value.outcome_unknown is True
+    assert error.value.retryable is False
+
+
+@pytest.mark.asyncio
+async def test_playlist_rate_limit_is_retryable(monkeypatch):
+    from app.youtube.uploader import YouTubeAPIError
+
+    class OAuth:
+        async def access_token(self):
+            return "token"
+
+    uploader = YouTubeResumableUploader(oauth=OAuth())
+
+    async def limited(*args, **kwargs):
+        return FakeResponse(status_code=429, text="rate limited")
+
+    monkeypatch.setattr(uploader, "_playlist_request", limited)
+    with pytest.raises(YouTubeAPIError) as error:
+        await uploader.create_playlist("Mix")
+    assert error.value.status_code == 429
+    assert error.value.retryable is True
+
+
+@pytest.mark.asyncio
+async def test_playlist_permission_error_is_not_retryable(monkeypatch):
+    from app.youtube.uploader import YouTubeAPIError
+
+    class OAuth:
+        async def access_token(self):
+            return "token"
+
+    uploader = YouTubeResumableUploader(oauth=OAuth())
+
+    async def denied(*args, **kwargs):
+        return FakeResponse(status_code=403, text="insufficient permissions")
+
+    monkeypatch.setattr(uploader, "_playlist_request", denied)
+    with pytest.raises(YouTubeAPIError) as error:
+        await uploader.create_playlist("Mix")
+    assert error.value.status_code == 403
+    assert error.value.retryable is False

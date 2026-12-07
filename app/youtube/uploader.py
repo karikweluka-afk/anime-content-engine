@@ -16,6 +16,13 @@ class PlaylistMutationOutcomeUnknown(RuntimeError):
     retryable = False
 
 
+class YouTubeAPIError(RuntimeError):
+    def __init__(self, status_code, message):
+        super().__init__(message)
+        self.status_code = int(status_code)
+        self.retryable = self.status_code in {408, 429}
+
+
 class YouTubeResumableUploader:
     """Official YouTube resumable uploader with chunked transfer and retry."""
     INIT_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
@@ -48,7 +55,7 @@ class YouTubeResumableUploader:
         if response.status_code >= 500:
             raise PlaylistMutationOutcomeUnknown(f"Playlist creation outcome is unknown: HTTP {response.status_code}")
         if response.status_code >= 400:
-            raise RuntimeError(f"YouTube playlist creation failed: {response.status_code} {response.text[:1000]}")
+            raise YouTubeAPIError(response.status_code, f"YouTube playlist creation failed: {response.status_code} {response.text[:1000]}")
         playlist_id = response.json().get("id")
         if not playlist_id:
             raise PlaylistMutationOutcomeUnknown("YouTube may have created the playlist but returned no playlist ID")
@@ -68,7 +75,7 @@ class YouTubeResumableUploader:
                     params=params, headers={"Authorization": f"Bearer {token}"},
                 )
                 if response.status_code >= 400:
-                    raise RuntimeError(f"YouTube playlist lookup failed: {response.status_code} {response.text[:1000]}")
+                    raise YouTubeAPIError(response.status_code, f"YouTube playlist lookup failed: {response.status_code} {response.text[:1000]}")
                 data = response.json()
                 for item in data.get("items", []):
                     video_id = (item.get("snippet") or {}).get("resourceId", {}).get("videoId")
@@ -104,7 +111,7 @@ class YouTubeResumableUploader:
         if response.status_code >= 400:
             if video_id in await self.list_playlist_video_ids(playlist_id):
                 return {"video_id": video_id, "already_present": True}
-            raise RuntimeError(f"YouTube playlist item insert failed: {response.status_code} {response.text[:1000]}")
+            raise YouTubeAPIError(response.status_code, f"YouTube playlist item insert failed: {response.status_code} {response.text[:1000]}")
         return response.json()
 
 

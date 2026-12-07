@@ -307,38 +307,77 @@ class Workflow:
 
 
     async def create_youtube_playlist(self, job):
-        if self.publisher is None or not hasattr(self.publisher, "create_playlist"):
-            raise RuntimeError("YouTube playlist publisher is not configured")
         playlist_id = job["payload"]["playlist_id"]
         with connect() as conn:
             playlist = conn.execute("SELECT * FROM youtube_playlists WHERE id=?", (playlist_id,)).fetchone()
         if not playlist:
             raise KeyError(playlist_id)
-        if playlist["status"] == "creation_unknown":
-            exc = RuntimeError("Playlist creation outcome is unknown; reconcile the playlist in YouTube Studio before retrying")
+        if self.publisher is None or not hasattr(self.publisher, "create_playlist"):
+            with connect() as conn:
+                conn.execute(
+                    "UPDATE youtube_playlists SET status='failed',error=?,updated_at=datetime('now') WHERE id=?",
+                    ("YouTube publisher is not configured; complete OAuth before retrying", playlist_id),
+                )
+            exc = RuntimeError("YouTube publisher is not configured")
             exc.retryable = False
             raise exc
+
+        if playlist["status"] in {"creation_unknown", "creating"} and not playlist["youtube_playlist_id"]:
+            with connect() as conn:
+                conn.execute(
+                    """UPDATE youtube_playlists SET status='creation_unknown',error=?,updated_at=datetime('now')
+                       WHERE id=? AND youtube_playlist_id IS NULL AND status IN ('creating','creation_unknown')""",
+                    ("Playlist creation may have reached YouTube; verify it in YouTube Studio and reconcile before retrying", playlist_id),
+                )
+            exc = RuntimeError("Playlist creation outcome is uncertain; reconcile it in YouTube Studio before retrying")
+            exc.retryable = False
+            raise exc
+
         content_ids = json.loads(playlist["content_ids_json"] or "[]")
         youtube_playlist_id = playlist["youtube_playlist_id"]
         if not youtube_playlist_id:
+            with connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                cur = conn.execute(
+                    """UPDATE youtube_playlists SET status='creating',error=NULL,updated_at=datetime('now')
+                       WHERE id=? AND youtube_playlist_id IS NULL AND status IN ('queued','retrying')""",
+                    (playlist_id,),
+                )
+                if cur.rowcount != 1:
+                    conn.execute("ROLLBACK")
+                    exc = RuntimeError("Playlist creation is already in progress or requires reconciliation")
+                    exc.retryable = False
+                    raise exc
+                conn.execute("COMMIT")
             try:
                 youtube_playlist_id = await self.publisher.create_playlist(
                     playlist["title"], playlist["description"], playlist["privacy_status"]
                 )
             except Exception as exc:
                 if getattr(exc, "outcome_unknown", False):
-                    with connect() as conn:
-                        conn.execute(
-                            "UPDATE youtube_playlists SET status='creation_unknown',error=?,updated_at=datetime('now') WHERE id=?",
-                            (str(exc), playlist_id),
-                        )
+                    status = "creation_unknown"
                     exc.retryable = False
+                elif getattr(exc, "retryable", True):
+                    status = "retrying"
+                else:
+                    status = "failed"
+                with connect() as conn:
+                    conn.execute(
+                        "UPDATE youtube_playlists SET status=?,error=?,updated_at=datetime('now') WHERE id=? AND youtube_playlist_id IS NULL",
+                        (status, str(exc), playlist_id),
+                    )
                 raise
             with connect() as conn:
                 conn.execute(
-                    "UPDATE youtube_playlists SET youtube_playlist_id=?,status='adding_items',error=NULL,updated_at=datetime('now') WHERE id=?",
+                    """UPDATE youtube_playlists SET youtube_playlist_id=?,status='adding_items',
+                       error=NULL,updated_at=datetime('now') WHERE id=? AND youtube_playlist_id IS NULL""",
                     (youtube_playlist_id, playlist_id),
                 )
+                current = conn.execute(
+                    "SELECT youtube_playlist_id FROM youtube_playlists WHERE id=?", (playlist_id,)
+                ).fetchone()
+                youtube_playlist_id = current["youtube_playlist_id"]
+
         for position, content_id in enumerate(content_ids):
             with connect() as conn:
                 item = conn.execute(
@@ -351,7 +390,14 @@ class Workflow:
                     (playlist_id, content_id),
                 ).fetchone()
             if not item or item["status"] != "published" or not item["external_id"]:
-                raise RuntimeError(f"Content item {content_id} is not published on YouTube")
+                with connect() as conn:
+                    conn.execute(
+                        "UPDATE youtube_playlists SET status='failed',error=?,updated_at=datetime('now') WHERE id=?",
+                        (f"Content item {content_id} is no longer published on YouTube", playlist_id),
+                    )
+                exc = RuntimeError(f"Content item {content_id} is not published on YouTube")
+                exc.retryable = False
+                raise exc
             if existing and existing["status"] == "added":
                 continue
             try:

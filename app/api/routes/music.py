@@ -149,6 +149,7 @@ async def create_youtube_playlist(request: YouTubePlaylistRequest, _auth=Depends
         raise HTTPException(status_code=422, detail="content_ids must be unique")
     placeholders = ",".join("?" for _ in request.content_ids)
     with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         rows = conn.execute(
             f"""SELECT c.id, p.external_id, p.status
                 FROM content_items c
@@ -156,18 +157,17 @@ async def create_youtube_playlist(request: YouTubePlaylistRequest, _auth=Depends
                 WHERE c.id IN ({placeholders})""",
             request.content_ids,
         ).fetchall()
-    published = {row["id"]: row for row in rows if row["status"] == "published" and row["external_id"]}
-    missing = [content_id for content_id in request.content_ids if content_id not in published]
-    if missing:
-        raise HTTPException(
-            status_code=409,
-            detail={"message": "Every playlist item must already be published on YouTube", "content_ids": missing},
-        )
-    import uuid
-    from datetime import datetime, timezone
-    playlist_id = str(uuid.uuid4())
-    now = datetime.now(timezone.utc).isoformat()
-    with connect() as conn:
+        published = {row["id"]: row for row in rows if row["status"] == "published" and row["external_id"]}
+        missing = [content_id for content_id in request.content_ids if content_id not in published]
+        if missing:
+            raise HTTPException(
+                status_code=409,
+                detail={"message": "Every playlist item must already be published on YouTube", "content_ids": missing},
+            )
+        import uuid
+        from datetime import datetime, timezone
+        playlist_id = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat()
         conn.execute(
             """INSERT INTO youtube_playlists
                (id,title,description,privacy_status,status,content_ids_json,created_at,updated_at)
@@ -175,12 +175,11 @@ async def create_youtube_playlist(request: YouTubePlaylistRequest, _auth=Depends
             (playlist_id, request.title, request.description, request.privacy_status,
              "queued", json.dumps(request.content_ids), now, now),
         )
-    job_id = JobQueue().enqueue(
-        "create_youtube_playlist", {"playlist_id": playlist_id},
-        priority=60, idempotency_key=f"youtube-playlist:{playlist_id}", compute_class="light",
-    )
+        job_id = JobQueue().enqueue_conn(
+            conn, "create_youtube_playlist", {"playlist_id": playlist_id},
+            priority=60, idempotency_key=f"youtube-playlist:{playlist_id}", compute_class="light",
+        )
     return {"ok": True, "playlist_id": playlist_id, "job_id": job_id, "item_count": len(request.content_ids)}
-
 
 
 class YouTubePlaylistReconcileRequest(BaseModel):
@@ -195,23 +194,52 @@ async def reconcile_youtube_playlist(
 ):
     """Attach a playlist ID verified by the channel owner after an ambiguous create result."""
     with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM youtube_playlists WHERE id=?", (playlist_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Playlist record not found")
-        if row["status"] != "creation_unknown" or row["youtube_playlist_id"]:
-            raise HTTPException(status_code=409, detail="Only a playlist with an unknown creation outcome can be reconciled")
-        conn.execute(
+        if row["status"] not in {"creation_unknown", "creating"} or row["youtube_playlist_id"]:
+            raise HTTPException(status_code=409, detail="Only an in-progress or uncertain playlist creation can be reconciled")
+        cur = conn.execute(
             """UPDATE youtube_playlists SET youtube_playlist_id=?,status='adding_items',
-               error=NULL,updated_at=datetime('now') WHERE id=? AND status='creation_unknown'""",
+               error=NULL,updated_at=datetime('now') WHERE id=? AND status IN ('creation_unknown','creating')
+               AND youtube_playlist_id IS NULL""",
             (request.youtube_playlist_id, playlist_id),
         )
-    job_id = JobQueue().enqueue(
-        "create_youtube_playlist", {"playlist_id": playlist_id},
-        priority=60,
-        idempotency_key=f"youtube-playlist-reconcile:{playlist_id}:{request.youtube_playlist_id}",
-        compute_class="light",
-    )
+        if cur.rowcount != 1:
+            raise HTTPException(status_code=409, detail="Playlist state changed; refresh its status before reconciling")
+        job_id = JobQueue().enqueue_conn(
+            conn, "create_youtube_playlist", {"playlist_id": playlist_id},
+            priority=60,
+            idempotency_key=f"youtube-playlist-reconcile:{playlist_id}:{request.youtube_playlist_id}",
+            compute_class="light",
+        )
     return {"ok": True, "playlist_id": playlist_id, "youtube_playlist_id": request.youtube_playlist_id, "job_id": job_id}
+
+
+@router.post("/playlists/{playlist_id}/retry", status_code=202)
+async def retry_youtube_playlist(playlist_id: str, _auth=Depends(require_api_key)):
+    """Resume a definitively failed or partially populated playlist without creating a second playlist."""
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM youtube_playlists WHERE id=?", (playlist_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Playlist record not found")
+        if row["status"] not in {"failed", "partial"}:
+            raise HTTPException(status_code=409, detail="Only failed or partially populated playlists can be retried")
+        next_status = "adding_items" if row["youtube_playlist_id"] else "queued"
+        conn.execute(
+            "UPDATE youtube_playlists SET status=?,error=NULL,updated_at=datetime('now') WHERE id=?",
+            (next_status, playlist_id),
+        )
+        import uuid
+        job_id = JobQueue().enqueue_conn(
+            conn, "create_youtube_playlist", {"playlist_id": playlist_id},
+            priority=60,
+            idempotency_key=f"youtube-playlist-retry:{playlist_id}:{uuid.uuid4().hex}",
+            compute_class="light",
+        )
+    return {"ok": True, "playlist_id": playlist_id, "job_id": job_id, "status": next_status}
 
 
 @router.get("/playlists")

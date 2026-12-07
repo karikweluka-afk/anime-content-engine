@@ -153,3 +153,75 @@ def test_youtube_playlist_reconciliation_resumes_unknown_creation(client):
         ).fetchone()
     assert row["youtube_playlist_id"] == "PLabcdef12345"
     assert row["status"] == "adding_items"
+
+def test_playlist_creation_and_job_enqueue_are_atomic(client, monkeypatch):
+    from app.database.database import connect
+    from app.queue.queue import JobQueue
+    _seed_published_release("music-atomic", "video-atomic")
+
+    def fail_enqueue(self, conn, *args, **kwargs):
+        raise RuntimeError("simulated queue write failure")
+
+    monkeypatch.setattr(JobQueue, "enqueue_conn", fail_enqueue)
+    with pytest.raises(RuntimeError, match="simulated queue write failure"):
+        client.post(
+            "/music/playlists",
+            json={"content_ids": ["music-atomic"], "title": "Atomic Mix"},
+            headers=auth(),
+        )
+
+    with connect() as conn:
+        row = conn.execute("SELECT id FROM youtube_playlists WHERE title='Atomic Mix'").fetchone()
+    assert row is None
+
+
+def test_playlist_retry_endpoint_only_retries_failed_or_partial(client):
+    import json
+    from datetime import datetime, timezone
+    from app.database.database import connect
+    now = datetime.now(timezone.utc).isoformat()
+    with connect() as conn:
+        conn.execute(
+            """INSERT INTO youtube_playlists
+               (id,title,description,privacy_status,status,content_ids_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            ("retry-playlist", "Retry Mix", "", "private", "partial", json.dumps(["music-a"]), now, now),
+        )
+    response = client.post("/music/playlists/retry-playlist/retry", headers=auth())
+    assert response.status_code == 202
+    assert response.json()["status"] == "queued"
+    again = client.post("/music/playlists/retry-playlist/retry", headers=auth())
+    assert again.status_code == 409
+
+
+def test_playlist_reconcile_and_enqueue_are_atomic(client, monkeypatch):
+    import json
+    from datetime import datetime, timezone
+    from app.database.database import connect
+    from app.queue.queue import JobQueue
+    now = datetime.now(timezone.utc).isoformat()
+    with connect() as conn:
+        conn.execute(
+            """INSERT INTO youtube_playlists
+               (id,title,description,privacy_status,status,content_ids_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            ("atomic-reconcile", "Atomic Mix", "", "private", "creation_unknown", json.dumps([]), now, now),
+        )
+
+    def fail_enqueue(self, conn, *args, **kwargs):
+        raise RuntimeError("simulated queue write failure")
+
+    monkeypatch.setattr(JobQueue, "enqueue_conn", fail_enqueue)
+    with pytest.raises(RuntimeError, match="simulated queue write failure"):
+        client.post(
+            "/music/playlists/atomic-reconcile/reconcile",
+            json={"youtube_playlist_id": "PLabcdef12345"},
+            headers=auth(),
+        )
+
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT youtube_playlist_id,status FROM youtube_playlists WHERE id='atomic-reconcile'"
+        ).fetchone()
+    assert row["youtube_playlist_id"] is None
+    assert row["status"] == "creation_unknown"
