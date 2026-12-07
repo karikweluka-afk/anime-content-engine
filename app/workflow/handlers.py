@@ -119,8 +119,8 @@ class Workflow:
         result = await self.production.produce_short(content_id, draft["narration"], target_seconds=int(draft["estimated_seconds"]))
         with connect() as conn:
             conn.execute("UPDATE content_items SET status='ready_to_publish',updated_at=datetime('now') WHERE id=?", (content_id,))
-        from app.queue.queue import JobQueue
-        JobQueue().enqueue("publish_youtube", {"content_id": content_id, "video_path": result["video_path"]}, priority=60, idempotency_key=f"publish:youtube:{content_id}", compute_class="light")
+        # The human-review endpoint creates the publication job after approval.
+        return result
 
 
     async def poll_releases(self, job):
