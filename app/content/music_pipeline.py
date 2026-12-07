@@ -7,11 +7,12 @@ class MusicPipeline:
         self.characters=character_store or CharacterStore(); self.director=director or MusicDirector(); self.engine=engine or LongformEngine(router)
     async def generate_lyrics(self, profile: CharacterProfile, router, *, duration=180, content_id=None):
         brief=self.director.brief(profile,duration=duration)
-        prompt=(f"Write original song lyrics for a fictional music release inspired by {profile.character} from {profile.anime}. "
-                f"Personality: {profile.personality}. Story: {profile.story}. Emotional state: {profile.emotional_state}. "
+        prompt=(f"Write original song lyrics for a fictional music release inspired only by the broad emotional traits and archetype associated with {profile.character} from {profile.anime}. "
+                f"Personality: {profile.personality}. Story themes: {profile.story}. Emotional state: {profile.emotional_state}. "
                 f"Aesthetic: {profile.aesthetic}. Musical direction: {profile.musical_direction}. "
                 f"Instrumentation: {brief['instrumentation_prompt']} "
-                f"Create a complete {max(60,int(duration))}-second song structure. Do not quote canon dialogue, lyrics, or copyrighted text.")
+                f"Create a complete {max(60,int(duration))}-second song structure. Do not use the character's name, series name, canon dialogue, quotes, catchphrases, signature attacks, plot-specific wording, existing lyrics, or recognizable melodies. "
+                f"Use original metaphors and language; do not imitate a named recording artist.")
         _, result=await router.execute('text_generation', {'prompt':prompt,'content_id':content_id or ('lyrics-'+profile.character),'_resource_units':1}, commercial_only=True)
         text=result.output if isinstance(result.output,str) else json.dumps(result.output)
         return text.strip()

@@ -40,7 +40,7 @@ def _content(source_id):
 
 
 def test_structured_script_is_persisted_with_claims_and_evidence():
-    sid = ResearchCollector().store("official", "https://example.test/ch1", "Chapter report", "The hero awakens a new power and defeats the enemy.")
+    sid = ResearchCollector().store("official", "https://example.test/ch1", "Chapter report", "The hero awakens a new power and defeats the enemy. This changes the balance of the fight immediately. The release establishes a major shift in the confrontation and shows that the previous strategy is no longer enough. The new development also changes what the characters must deal with next. The ending leaves the conflict in a more dangerous position and makes the next chapter important.")
     _content(sid)
     output = json.dumps({
         "title": "The New Power Changes Everything",
@@ -48,11 +48,11 @@ def test_structured_script_is_persisted_with_claims_and_evidence():
         "narration": "The hero awakens a new power and defeats the enemy. This changes the balance of the fight immediately. The release establishes a major shift in the confrontation and shows that the previous strategy is no longer enough. The new development also changes what the characters must deal with next. The ending leaves the conflict in a more dangerous position and makes the next chapter important.",
         "outro": "The next chapter now has a very different conflict.",
         "claims": [
-            {"text": "The hero awakens a new power and defeats the enemy.", "source_ids": [sid], "fact_ids": []},
-            {"text": "This changes the balance of the fight immediately.", "source_ids": [sid], "fact_ids": []},
-            {"text": "The release establishes a major shift in the confrontation.", "source_ids": [sid], "fact_ids": []},
-            {"text": "The new development changes what the characters must deal with next.", "source_ids": [sid], "fact_ids": []},
-            {"text": "The ending leaves the conflict in a more dangerous position.", "source_ids": [sid], "fact_ids": []},
+            {"text": "The hero awakens a new power and defeats the enemy.", "source_ids": [sid], "fact_ids": [], "evidence": [{"source_id": sid, "quote": "The hero awakens a new power and defeats the enemy."}]},
+            {"text": "This changes the balance of the fight immediately.", "source_ids": [sid], "fact_ids": [], "evidence": [{"source_id": sid, "quote": "This changes the balance of the fight immediately."}]},
+            {"text": "The release establishes a major shift in the confrontation and shows that the previous strategy is no longer enough.", "source_ids": [sid], "fact_ids": [], "evidence": [{"source_id": sid, "quote": "The release establishes a major shift in the confrontation and shows that the previous strategy is no longer enough."}]},
+            {"text": "The new development also changes what the characters must deal with next.", "source_ids": [sid], "fact_ids": [], "evidence": [{"source_id": sid, "quote": "The new development also changes what the characters must deal with next."}]},
+            {"text": "The ending leaves the conflict in a more dangerous position and makes the next chapter important.", "source_ids": [sid], "fact_ids": [], "evidence": [{"source_id": sid, "quote": "The ending leaves the conflict in a more dangerous position and makes the next chapter important."}]},
         ],
     })
     result = asyncio.run(ScriptEngine(_router(output)).generate({"id": "content"}))
@@ -82,10 +82,9 @@ def test_unknown_evidence_id_is_rejected():
 
 def test_script_qa_rejects_leaked_citation_markers():
     text = "The hero awakens a new power. " * 20
-    result = validate_script(text, 50, claims=[{"text": text, "source_ids": ["s1"], "fact_ids": []}], source_ids=["s1"], fact_ids=[])
-    # The validator currently checks narration itself for markers; normal prose passes.
+    result = validate_script(text, 50)
     assert result.approved
-    leaked = validate_script("The hero awakens a new power [S1]. " * 20, 50, claims=[{"text": "x", "source_ids": ["s1"], "fact_ids": []}], source_ids=["s1"], fact_ids=[])
+    leaked = validate_script("The hero awakens a new power [S1]. " * 20, 50)
     assert not leaked.approved
     assert "citation markers leaked into narration" in leaked.issues
 

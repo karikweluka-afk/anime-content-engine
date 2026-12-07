@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import yaml
 
@@ -38,6 +39,14 @@ class ProviderManager:
                 reset_at=capacity.get("reset_at"),
                 health="unknown",
             )
+            confirmation_env = metadata.get("free_tier_confirmation_env")
+            if confirmation_env and os.getenv(confirmation_env, "0") != "1":
+                self.registry.set_capacity(provider_id, health="budget_disabled")
+                continue
+            cost_tier = metadata.get("cost_tier", "free")
+            if cost_tier in {"paid", "external_compute"} and os.getenv("ALLOW_PAID_PROVIDERS", "0") != "1":
+                self.registry.set_capacity(provider_id, health="budget_disabled")
+                continue
             try:
                 adapter = build_adapter({
                     "id": provider_id,

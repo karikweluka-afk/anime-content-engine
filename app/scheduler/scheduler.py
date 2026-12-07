@@ -31,6 +31,32 @@ class Scheduler:
                 (sid,name,job_type,json.dumps(payload),int(interval_seconds),priority,max_attempts,1,next_run.isoformat(),now.isoformat(),now.isoformat()))
         return name
 
+    def register_monthly(self, name, job_type, payload, *, priority=50, max_attempts=3, start_at=None):
+        """Register a true calendar-month schedule, anchored to the first day of a month."""
+        now = datetime.now(timezone.utc)
+        if start_at is None:
+            if now.month == 12:
+                start_at = now.replace(year=now.year + 1, month=1, day=1, hour=3, minute=0, second=0, microsecond=0)
+            else:
+                start_at = now.replace(month=now.month + 1, day=1, hour=3, minute=0, second=0, microsecond=0)
+        if start_at.tzinfo is None:
+            start_at = start_at.replace(tzinfo=timezone.utc)
+        sid = str(uuid.uuid4())
+        with connect() as conn:
+            conn.execute(
+                """INSERT INTO schedules
+                   (id,name,job_type,payload_json,interval_seconds,calendar_monthly,priority,max_attempts,enabled,next_run_at,created_at,updated_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(name) DO UPDATE SET job_type=excluded.job_type,
+                   payload_json=excluded.payload_json,calendar_monthly=1,
+                   priority=excluded.priority,max_attempts=excluded.max_attempts,
+                   enabled=1,next_run_at=CASE WHEN schedules.enabled=1 THEN schedules.next_run_at ELSE excluded.next_run_at END,
+                   updated_at=excluded.updated_at""",
+                (sid,name,job_type,json.dumps(payload),0,1,priority,max_attempts,1,
+                 start_at.isoformat(),now.isoformat(),now.isoformat()),
+            )
+        return name
+
     def disable(self, name):
         with connect() as conn:
             conn.execute("UPDATE schedules SET enabled=0,updated_at=? WHERE name=?", (datetime.now(timezone.utc).isoformat(), name))
@@ -51,7 +77,13 @@ class Scheduler:
             for row in rows:
                 payload=json.loads(row['payload_json'])
                 jid=self.queue._enqueue_conn(conn,row['job_type'],payload,priority=row['priority'],max_attempts=row['max_attempts'])
-                next_run=now+timedelta(seconds=row['interval_seconds'])
+                if row['calendar_monthly']:
+                    if now.month == 12:
+                        next_run = now.replace(year=now.year + 1, month=1, day=1, hour=3, minute=0, second=0, microsecond=0)
+                    else:
+                        next_run = now.replace(month=now.month + 1, day=1, hour=3, minute=0, second=0, microsecond=0)
+                else:
+                    next_run=now+timedelta(seconds=row['interval_seconds'])
                 conn.execute("UPDATE schedules SET next_run_at=?,last_run_at=?,updated_at=? WHERE id=?",(next_run.isoformat(),now.isoformat(),now.isoformat(),row['id']))
                 due.append((row['name'],jid))
             conn.execute("COMMIT")

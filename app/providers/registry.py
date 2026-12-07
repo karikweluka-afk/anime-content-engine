@@ -41,11 +41,31 @@ class ProviderRegistry:
 
     def _reset_expired(self, conn):
         now = datetime.now(timezone.utc)
-        rows = conn.execute("SELECT provider_id,limit_value,reset_at FROM provider_capacity WHERE reset_at IS NOT NULL AND limit_value IS NOT NULL").fetchall()
-        for r in rows:
-            reset = _dt(r["reset_at"])
-            if reset and reset <= now:
-                conn.execute("UPDATE provider_capacity SET remaining=limit_value, reset_at=NULL, cooldown_until=NULL, health='healthy', last_error=NULL, updated_at=? WHERE provider_id=?", (now.isoformat(), r["provider_id"]))
+        rows = conn.execute(
+            """SELECT provider_id,limit_value,reset_at,cooldown_until,health
+               FROM provider_capacity
+               WHERE reset_at IS NOT NULL OR cooldown_until IS NOT NULL"""
+        ).fetchall()
+        for row in rows:
+            reset = _dt(row["reset_at"])
+            cooldown = _dt(row["cooldown_until"])
+            if reset and reset <= now and row["limit_value"] is not None:
+                # Quota reset restores the measured limit, but must not undo
+                # permanent disablement (e.g. revoked credentials).
+                conn.execute(
+                    """UPDATE provider_capacity SET remaining=limit_value,reset_at=NULL,
+                       cooldown_until=NULL,
+                       health=CASE WHEN health IN ('healthy','unknown','degraded') THEN 'healthy' ELSE health END,
+                       last_error=CASE WHEN health IN ('healthy','unknown','degraded') THEN NULL ELSE last_error END,
+                       updated_at=? WHERE provider_id=?""",
+                    (now.isoformat(), row["provider_id"]),
+                )
+            elif cooldown and cooldown <= now and row["health"] == "degraded":
+                conn.execute(
+                    """UPDATE provider_capacity SET health='healthy',cooldown_until=NULL,
+                       last_error=NULL,updated_at=? WHERE provider_id=? AND health='degraded'""",
+                    (now.isoformat(), row["provider_id"]),
+                )
 
     def available(self, capability, *, commercial_only=True):
         with database.connect() as conn:
@@ -115,13 +135,17 @@ class ProviderRegistry:
     def mark_success(self, provider_id, reset_at=None, telemetry=None):
         now=datetime.now(timezone.utc).isoformat(); telemetry=telemetry or {}
         remaining=telemetry.get("remaining_requests")
+        limit_value=telemetry.get("limit_requests")
         try: remaining=float(remaining) if remaining is not None else None
         except (TypeError,ValueError): remaining=None
+        try: limit_value=float(limit_value) if limit_value is not None else None
+        except (TypeError,ValueError): limit_value=None
         with database.connect() as conn:
             conn.execute("""UPDATE provider_capacity SET
-                remaining=COALESCE(?,remaining), reset_at=COALESCE(?,reset_at),
-                health='healthy', cooldown_until=NULL,last_success_at=?,last_error=NULL,updated_at=?
-                WHERE provider_id=?""", (remaining,reset_at,now,now,provider_id))
+                remaining=COALESCE(?,remaining), limit_value=COALESCE(?,limit_value),
+                reset_at=COALESCE(?,reset_at), health='healthy', cooldown_until=NULL,
+                last_success_at=?,last_error=NULL,updated_at=?
+                WHERE provider_id=?""", (remaining,limit_value,reset_at,now,now,provider_id))
 
     def mark_failure(self, provider_id, error, *, cooldown_until=None, health=None, reset_at=None):
         now=datetime.now(timezone.utc).isoformat()

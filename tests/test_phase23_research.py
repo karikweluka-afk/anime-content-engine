@@ -70,10 +70,9 @@ def test_fact_extractor_rejects_unknown_sources_and_invalid_quotes():
     event = {"id":"e1","series_title":"One Piece","event_type":"chapter","number":1,"metadata_json":"{}"}
     sources = [{"id":"s1","title":"Report","url":"https://example.test","raw_text":"Luffy reaches Egghead.","metadata_json":{}}]
     facts = asyncio.run(extractor.extract(event, sources))
-    assert len(facts) == 2
+    assert len(facts) == 1
     assert facts[0].source_ids == ["s1"]
     assert facts[0].quote == "Luffy reaches Egghead"
-    assert facts[1].quote is None
 
 
 def test_fact_crosscheck_persists_conflict_and_support():
@@ -94,3 +93,44 @@ def test_fact_crosscheck_persists_conflict_and_support():
     assert "secondary" in egg[3]
     assert elbaf[1] == "conflicted"
     assert "official" in elbaf[3]
+
+
+def test_source_fetcher_fails_closed_when_dns_resolution_fails(monkeypatch):
+    import socket
+    from app.research import source_fetcher
+
+    def unresolved(*args, **kwargs):
+        raise socket.gaierror("simulated DNS failure")
+
+    monkeypatch.setattr(source_fetcher.socket, "getaddrinfo", unresolved)
+    fetcher = SourceFetcher()
+    try:
+        asyncio.run(fetcher.fetch("https://unresolved.example.test/source"))
+    except ValueError as exc:
+        assert "private/local or unresolved" in str(exc)
+    else:
+        raise AssertionError("unresolved host was not blocked")
+
+
+def test_source_fetcher_rejects_embedded_url_credentials():
+    fetcher = SourceFetcher()
+    try:
+        asyncio.run(fetcher.fetch("https://user:password@example.test/source"))
+    except ValueError as exc:
+        assert "embedded credentials" in str(exc)
+    else:
+        raise AssertionError("credentialed source URL was not blocked")
+
+
+def test_source_fetcher_blocks_shared_address_space_ip():
+    fetcher = SourceFetcher(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, text="must not fetch", request=request)
+        )
+    )
+    try:
+        asyncio.run(fetcher.fetch("http://100.64.0.1/internal"))
+    except ValueError as exc:
+        assert "private/local" in str(exc)
+    else:
+        raise AssertionError("shared address space IP was not blocked")

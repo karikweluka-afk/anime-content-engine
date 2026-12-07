@@ -56,3 +56,24 @@ def test_script_engine_persists_revision():
     with connect() as c:
         row=c.execute('select revision,narration from script_drafts where content_id=?',('c',)).fetchone()
         assert row['revision']==1 and row['narration']==text
+
+
+
+def test_calendar_monthly_schedule_advances_to_first_day_of_next_month():
+    scheduler = Scheduler()
+    now = datetime.now(timezone.utc)
+    scheduler.register_monthly(
+        "monthly-test-mix", "compile_monthly_music_mix", {"genre": "sad"},
+        start_at=now - timedelta(seconds=1),
+    )
+    due = scheduler.run_due()
+    assert len(due) == 1
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT calendar_monthly,next_run_at FROM schedules WHERE name=?",
+            ("monthly-test-mix",),
+        ).fetchone()
+    assert row["calendar_monthly"] == 1
+    next_run = datetime.fromisoformat(row["next_run_at"])
+    assert next_run.day == 1
+    assert next_run.hour == 3

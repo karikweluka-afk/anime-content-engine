@@ -67,7 +67,7 @@ def _is_literal_private(host: str) -> bool:
         ip = ipaddress.ip_address(host)
     except ValueError:
         return False
-    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast
+    return not ip.is_global
 
 def _is_public_host(host: str) -> bool:
     host = (host or "").lower().rstrip(".")
@@ -75,16 +75,19 @@ def _is_public_host(host: str) -> bool:
         return False
     try:
         addresses = socket.getaddrinfo(host, None)
-    except socket.gaierror:
-        return True  # DNS failure is handled by the HTTP request.
+    except OSError:
+        # Fail closed: do not let the HTTP client perform a second DNS lookup
+        # after a transient resolver failure (a DNS-rebinding SSRF vector).
+        return False
+    if not addresses:
+        return False
     for item in addresses:
         addr = item[4][0]
         try:
-            ip = ipaddress.ip_address(addr)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            if not ipaddress.ip_address(addr).is_global:
                 return False
         except ValueError:
-            continue
+            return False
     return True
 
 
@@ -106,16 +109,18 @@ class SourceFetcher:
         parsed = urlparse(url)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ValueError("unsupported source URL")
-        if _is_literal_private(parsed.hostname) or _is_literal_private(parsed.hostname) or (self.transport is None and not _is_public_host(parsed.hostname)):
-            raise ValueError("private/local source URL blocked")
+        if parsed.username or parsed.password:
+            raise ValueError("source URLs must not contain embedded credentials")
+        if _is_literal_private(parsed.hostname) or (self.transport is None and not _is_public_host(parsed.hostname)):
+            raise ValueError("private/local or unresolved source URL blocked")
 
         headers = {"User-Agent": self.user_agent, "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5"}
         current_url = url
         async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False, headers=headers, transport=self.transport) as client:
             for _ in range(self.max_redirects + 1):
                 parsed = urlparse(current_url)
-                if parsed.scheme not in {"http", "https"} or not parsed.hostname or _is_literal_private(parsed.hostname) or (self.transport is None and not _is_public_host(parsed.hostname)):
-                    raise ValueError("redirect to private/local source blocked")
+                if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or _is_literal_private(parsed.hostname) or (self.transport is None and not _is_public_host(parsed.hostname)):
+                    raise ValueError("redirect to private/local or credentialed source blocked")
                 response = await client.get(current_url)
                 if response.is_redirect:
                     location = response.headers.get("location")

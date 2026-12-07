@@ -78,7 +78,7 @@ class DummyRouter:
         return "dummy", ProviderResult(output=[{"title": "Battle", "description": "The rivals clash in a battle.", "url": "https://example.test/research"}])
 
 
-def test_research_stage_refreshes_intelligence_after_sources_arrive():
+def test_research_stage_blocks_when_sources_lack_verified_facts():
     _, event_id = ReleaseStore().insert(make_event("Chapter 102"))
     planner = ContentPlanner()
     created = planner.plan_recent()
@@ -89,6 +89,11 @@ def test_research_stage_refreshes_intelligence_after_sources_arrive():
     with connect() as conn:
         row = conn.execute("SELECT status,metadata_json,spoiler_level FROM content_items WHERE id=?", (content_id,)).fetchone()
     meta = json.loads(row["metadata_json"])
-    assert row["status"] == "researched"
-    assert meta["content_intelligence"]["primary_angle"] == "fight"
-    assert row["spoiler_level"] == 2
+    assert row["status"] == "research_blocked"
+    assert meta["research_status"] == "insufficient_evidence"
+    assert meta["research_result"]["facts_extracted"] < 3
+    with connect() as conn:
+        queued_scripts = conn.execute(
+            "SELECT COUNT(*) AS n FROM jobs WHERE type='generate_script'"
+        ).fetchone()["n"]
+    assert queued_scripts == 0

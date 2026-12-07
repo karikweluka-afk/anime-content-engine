@@ -10,10 +10,27 @@ providers:
       api_key_env: GEMINI_API_KEY
       model: gemini-3.6-flash
       pool_priority: 10
+      cost_tier: paid
     capacity: {}
 
-  # Groq exposes an OpenAI-compatible API. The actual limits are read from
-  # response headers when the adapter is extended with account telemetry.
+  # Groq GPT-OSS 20B is Apache-2.0 licensed. The API can be free or metered
+  # depending on the account tier, which the engine cannot verify remotely.
+  # Keep it disabled until the owner confirms the account is on Groq Free.
+  - id: groq-gpt-oss-20b
+    kind: llm
+    adapter: groq
+    capabilities: [text_generation, research, scripting, fact_check]
+    license_status: commercial_ok
+    enabled: true
+    metadata:
+      api_key_env: GROQ_API_KEY
+      base_url: https://api.groq.com/openai/v1
+      model: openai/gpt-oss-20b
+      pool_priority: 35
+      cost_tier: free
+      free_tier_confirmation_env: GROQ_FREE_TIER_CONFIRMED
+    capacity: {}
+
   - id: groq
     kind: llm
     adapter: groq
@@ -25,6 +42,23 @@ providers:
       base_url: https://api.groq.com/openai/v1
       model: openai/gpt-oss-20b
       pool_priority: 20
+      free_tier_confirmation_env: GROQ_FREE_TIER_CONFIRMED
+    capacity: {}
+
+  # Fixed free endpoint with an Apache-2.0 model; do not replace this
+  # model ID with an arbitrary free model without reviewing its model terms.
+  - id: openrouter-gemma4-free
+    kind: llm
+    adapter: openrouter
+    capabilities: [text_generation, research, scripting, fact_check]
+    license_status: commercial_ok
+    enabled: true
+    metadata:
+      api_key_env: OPENROUTER_API_KEY
+      base_url: https://openrouter.ai/api/v1
+      model: google/gemma-4-26b-a4b-it:free
+      pool_priority: 25
+      cost_tier: free
     capacity: {}
 
   # OpenRouter currently exposes a free pool. Keep its model configurable.
@@ -50,6 +84,7 @@ providers:
     metadata:
       api_key_env: BRAVE_SEARCH_API_KEY
       pool_priority: 10
+      cost_tier: paid
     capacity: {}
 
   - id: elevenlabs
@@ -62,6 +97,7 @@ providers:
       api_key_env: ELEVENLABS_API_KEY
       model: eleven_multilingual_v2
       pool_priority: 10
+      cost_tier: paid
     capacity: {}
 
   - id: playht
@@ -74,6 +110,22 @@ providers:
       api_key_env: PLAYHT_API_KEY
       user_id_env: PLAYHT_USER_ID
       pool_priority: 20
+      cost_tier: paid
+    capacity: {}
+
+  # Paid vocal-music fallback. Enable for monetized output only when the
+  # active ElevenLabs subscription grants the required commercial rights.
+  - id: eleven-music
+    kind: music
+    adapter: eleven_music
+    capabilities: [music_generation]
+    license_status: requires_review
+    enabled: false
+    metadata:
+      api_key_env: ELEVENLABS_API_KEY
+      model: music_v2_5
+      pool_priority: 20
+      cost_tier: paid
     capacity: {}
 
   - id: ace-step
@@ -81,9 +133,63 @@ providers:
     adapter: ace_step
     capabilities: [music_generation]
     license_status: requires_review
-    enabled: true
+    enabled: false
     metadata:
       base_url: http://127.0.0.1:8001
       api_key_env: ACESTEP_API_KEY
       pool_priority: 10
+      cost_tier: external_compute
+    capacity: {}
+
+  # Original local instrumental fallback. Uses only standard-library synthesis
+  # and FFmpeg; no model weights, samples, API key, network call or quota.
+  - id: procedural-music
+    kind: music
+    adapter: procedural_music
+    capabilities: [music_generation]
+    license_status: commercial_ok
+    enabled: true
+    metadata:
+      pool_priority: 1000
+      cost_tier: free
+      instrumental_only: true
+    capacity: {}
+
+  # Optional hosted image generation. Keep blocked from monetized publishing
+  # until the selected model/provider license has been reviewed.
+  - id: pollinations-image
+    kind: image
+    adapter: http_image
+    capabilities: [image_generation]
+    license_status: requires_review
+    enabled: true
+    metadata:
+      api_key_env: POLLINATIONS_API_KEY
+      base_url: https://gen.pollinations.ai
+      path: /v1/images/generations
+      model: black-forest-labs/flux.1-schnell
+      pool_priority: 30
+    capacity: {}
+
+  # Deterministic original artwork fallback; no hosted API or generation quota.
+  - id: procedural-art
+    kind: image
+    adapter: procedural_image
+    capabilities: [image_generation]
+    license_status: commercial_ok
+    enabled: true
+    metadata:
+      pool_priority: 100
+    capacity: {}
+
+  # Local, quota-free fallback. Voice is synthetic/formant-based and less natural
+  # than hosted neural TTS; it is used only after higher-priority providers.
+  - id: espeak-local
+    kind: tts
+    adapter: espeak
+    capabilities: [speech_synthesis]
+    license_status: commercial_ok
+    enabled: true
+    metadata:
+      pool_priority: 100
     capacity: {}

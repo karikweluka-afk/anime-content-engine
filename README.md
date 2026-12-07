@@ -132,3 +132,210 @@ The engine now supports federated compute workers and additive shared resource p
 Phase 33 adds provider diagnostics, YouTube compliance metadata, and a GCP controller deployment template. See `PHASE33.md`.
 
 Run `python scripts/provider_probe.py` to check which configured adapters have credentials loaded. Add `--live` only after credentials are configured; it sends one minimal request to each credentialed provider.
+
+
+## Character-driven music operations
+
+The authenticated API exposes the long-form music catalog and production queue:
+
+- `GET /music/characters` — list character profiles.
+- `POST /music/characters` — create or update a character profile.
+- `POST /music/plan?limit=3` — enqueue production for profiles that do not already have a release.
+- `POST /music/plan?limit=3&force=true` — deliberately generate a new version for existing profiles.
+- `GET /music/releases` — inspect generated songs, videos, and release status.
+- `POST /music/compile` — combine 2–50 rendered music videos into a long-form compilation.
+- `GET /music/compilations` — inspect compilation status.
+- `POST /music/playlists` — create a YouTube playlist from 1–50 already-published music releases.
+- `GET /music/playlists` — inspect playlist creation and item-insertion status.
+
+Authenticated API routes require `X-API-Key: $ACE_API_KEY`. The no-cost `procedural-music` provider is configured locally and needs no API key, GPU, subscription or hosted quota; it generates instrumental tracks only. Music scheduling remains disabled by default. After deployment, create and review the character profiles and test a sample, then set `MUSIC_ENABLED=1`; configure `MUSIC_POLL_SECONDS` and `MUSIC_BATCH_LIMIT` as needed. This does not enable paid providers. Set `MUSIC_REPEAT_RELEASES=1` to generate a new version for existing character profiles on each scheduled pass; the default `0` creates only the first release per profile.
+
+Example profile request:
+
+```json
+{
+  "character": "Example character",
+  "anime": "Example series",
+  "personality": "Reserved, analytical and determined",
+  "story": "A concise description of the character's motivations and conflicts",
+  "relationships": "Important relationship dynamics",
+  "emotional_state": "Isolation and resilience",
+  "aesthetic": "Dark cinematic atmosphere",
+  "musical_direction": "Original underground trap with distorted 808s and orchestral textures"
+}
+```
+
+### Human review and publication
+
+Chapter/episode summaries and character-inspired music are held for human rights review before upload. Character names, source-series references, manga/anime plot expression, generated likenesses, and artwork can raise copyright, trademark, likeness, or derivative-work questions. A provider's commercial-use terms do not grant rights to an anime character or franchise.
+
+- `GET /review/pending` — list completed releases waiting for human review.
+- `POST /review/{content_id}` — approve, reject, or hold a release. Approval requires a reviewer, an explicit audience classification, a rights status (`original` or `cleared`), and a meaningful rights-evidence note. If realistic altered/synthetic content requires disclosure, approval also requires that disclosure to be confirmed.
+- `GET /review/publications/stuck` — inspect uploads whose final YouTube outcome is uncertain.
+- `POST /review/publications/{content_id}/reconcile` — confirm an ambiguous upload as completed (with its YouTube video ID) or confirm it was not uploaded and safely queue a retry.
+
+An approval is a recorded human attestation, not legal verification by the engine. Only approve material when you have a defensible basis for the rights and platform-policy decisions. A provider's commercial-use terms do not grant rights to third-party characters or franchises.
+
+
+## Optional image-generation provider
+
+An OpenAI-compatible Pollinations image adapter is configured at `https://gen.pollinations.ai/v1/images/generations`. Set `POLLINATIONS_API_KEY` to a secret key from the provider. The adapter accepts the OpenAI-style `data[0].b64_json` response as well as direct image bytes or URL responses.
+
+It is deliberately registered as `requires_review` and `cost_tier: paid`, so it is also blocked by the default-off budget guard. The provider's current API uses secret keys and model/provider-specific terms; a free allowance or a model being listed in the catalog is not proof of commercial-use rights. Review the selected model's upstream license and account terms before changing its `license_status` to `commercial_ok`. See the [Pollinations API documentation](https://gen.pollinations.ai/docs) and its [Terms of Service](https://github.com/pollinations/pollinations/blob/main/pollinations.ai/public/legal/TERMS_OF_SERVICE.md).
+
+
+## Oracle Cloud unattended deployment
+
+On an Ubuntu Oracle instance, keep the API and autonomous worker as separate systemd services so queue processing and release polling continue when a local laptop is off:
+
+```bash
+cd /home/ubuntu/anime-content-engine
+nano .env
+# Set ACE_API_KEY and any approved provider / YouTube credentials.
+bash deploy/oracle/install.sh
+```
+
+The installer installs FFmpeg, creates the virtual environment, initializes SQLite, and enables `anime-engine-api.service` plus `anime-engine-worker.service`. The API binds to `127.0.0.1:8080` by default; use an SSH tunnel for administration rather than exposing the unauthenticated health/API port directly. The worker defaults to one concurrent job to reduce memory pressure on small Always Free instances.
+
+Check services with:
+
+```bash
+sudo systemctl status anime-engine-api anime-engine-worker
+sudo journalctl -u anime-engine-worker -f
+curl http://127.0.0.1:8080/health
+```
+
+This installer is a deployment artifact only; it does not change a running server until you execute it.
+
+
+Human review example:
+
+```json
+{
+  "decision": "approve",
+  "reviewer": "channel-owner",
+  "notes": "Reviewed script, visuals, audience classification and source provenance.",
+  "rights_status": "original",
+  "rights_evidence": "Describe why this release is original or identify the actual license/permission.",
+  "audience_classification": "not_made_for_kids",
+  "privacy_status": "private",
+  "ai_disclosure_required": false,
+  "ai_disclosed": false
+}
+```
+
+
+## No-quota media fallbacks
+
+The provider pool now includes two local fallbacks so a missing hosted API key or exhausted external quota does not automatically stop Shorts production:
+
+- `espeak-local` uses the system `espeak-ng` executable to create WAV narration without an API key or generation quota. It is intentionally the lowest-priority voice provider. Its voice is formant-based and noticeably more robotic than neural TTS; configure `ESPEAK_VOICE` and `ESPEAK_SPEED`, or approve a higher-quality hosted TTS provider in `config/providers.yaml`.
+- `procedural-art` uses Pillow to create original abstract manga/editorial backgrounds locally. It has no external quota and avoids depicting named characters, costumes, logos, or recognizable scenes. It is a deterministic visual fallback, not an AI diffusion model.
+
+The Oracle installer installs `espeak-ng`; Pillow is installed from `requirements.txt`. Hosted providers remain higher priority when their commercial-use status is explicitly approved.
+
+
+## Free text-generation route
+
+The configured `openrouter-gemma4-free` provider pins `google/gemma-4-26b-a4b-it:free`, rather than the changing `openrouter/free` model pool. Gemma 4 is published under Apache-2.0; OpenRouter currently lists this exact model variant at zero token price. The free endpoint is rate-limited (currently 20 requests/minute and 50 requests/day before the account has purchased credits), so treat the quota as a ceiling, not a guaranteed service level. The generic `openrouter-free`, Gemini, and Groq entries remain `requires_review` because their model/provider terms or free-tier data policies depend on the selected endpoint. Review the exact model and provider terms before enabling them as commercial fallbacks.
+
+
+## Long-form music generation and no-cost fallback
+
+The music pool now includes `procedural-music`, an original local instrumental synthesizer built with the Python standard library and FFmpeg. It composes chord beds, bass, melodic motifs and synthesized percussion from the character's musical direction. It uses no external samples, soundfonts, model weights, hosted API, API key, quota or GPU. It is an instrumental fallback, not a vocal-song generator; when it is the highest-priority approved provider, the worker skips lyric-generation calls rather than generating unused lyrics. Audio provenance records the synthesis method, BPM, deterministic seed and instrumental status.
+
+The procedural provider is marked `commercial_ok` because it synthesizes original audio without third-party recordings or model weights. This does not clear rights to anime characters, series names, franchise-derived themes, artwork or other third-party material. Existing human rights review remains mandatory. The fallback has priority 1000, so any explicitly approved higher-priority music provider is tried first. ACE-Step external compute and hosted paid music generation remain disabled; `ALLOW_PAID_PROVIDERS=0` remains the default. `MUSIC_ENABLED=0` remains the safe scheduling default and must be deliberately enabled after deployment and profile review.
+
+The local synthesizer produces instrumental tracks only. For vocal songs, use a music provider whose exact account plan, API terms and commercial-output licence have been reviewed. Do not treat an open-source code licence as automatic permission for every model checkpoint or generated output. See [procedural music operations](docs/procedural-music.md).
+
+
+Compilation request example:
+
+```json
+{
+  "content_ids": ["music-example-character-a", "music-example-character-b"],
+  "title": "Dark Anime Character Themes — Volume 1",
+  "description": "An original music compilation. Track credits and rights information are reviewed before upload."
+}
+```
+
+Compilations are also held for human rights and audience review before YouTube upload.
+
+
+## Paid-provider safety guard
+
+Potentially billable search, LLM, image, TTS and music providers carry `cost_tier: paid`; ACE-Step carries `cost_tier: external_compute`. The provider manager does not attach these adapters unless `ALLOW_PAID_PROVIDERS=1`. The default is `0`, and the Eleven Music and ACE-Step music entries are additionally disabled in provider configuration. Enabling a paid provider therefore requires multiple deliberate configuration changes; no paid API or external GPU job should run by default.
+
+An Eleven Music adapter is retained for future use, but it is disabled and requires a paid subscription plus a separate commercial-rights review. It is not part of the no-cost baseline.
+
+
+## Free and low-cost text-generation fallbacks
+
+When the free OpenRouter Gemma 4 quota is exhausted, `groq-gpt-oss-20b` provides a second hosted route using `openai/gpt-oss-20b`. Groq offers a Free tier; upgrading to its Developer tier requires a payment method and changes the service to pay-as-you-go. The GPT-OSS model is Apache-2.0 and may be used commercially subject to the model usage policy. On the paid Developer tier, Groq currently lists 30 requests/minute and 1,000 requests/day for this model, with published pricing around $0.075 per million input tokens and $0.30 per million output tokens. Do not assume those Developer-tier limits or prices describe the Free tier: check the account's live [rate limits](https://console.groq.com/docs/rate-limits) and [billing FAQ](https://console.groq.com/docs/billing-faqs). The model license is documented by [OpenAI](https://help.openai.com/en/articles/11870455-openai-open-weight-models-gpt-oss).
+
+The router can fall through to Groq after an OpenRouter rate-limit response when both API keys are configured. Groq states that inputs and outputs may be retained for 30 days unless eligible zero-data-retention controls or another agreement applies; these prompts contain public-source research and original scripts, not secrets. See the [Groq data-retention FAQ](https://trust.groq.com/faq).
+
+
+## YouTube OAuth bootstrap (Windows PowerShell)
+
+Do the one-time Google OAuth consent locally, not on the Oracle server:
+
+1. In Google Cloud, enable **YouTube Data API v3** and **YouTube Analytics API**, configure the OAuth consent screen, and create a **Desktop app** OAuth client.
+2. In PowerShell, from the repository root, set the client credentials and run the bootstrap:
+
+```powershell
+$env:GOOGLE_CLIENT_ID = "your-desktop-client-id"
+$env:GOOGLE_CLIENT_SECRET = "your-desktop-client-secret"
+python scripts/youtube_auth.py
+```
+
+3. Complete consent in the browser. The script writes `data/secrets/youtube_token.json`.
+4. Copy only the `refresh_token` value into `YOUTUBE_REFRESH_TOKEN` in the Oracle `.env` file using a secure method. Do not commit the token file or send credentials in chat. The cloud worker refreshes access tokens automatically.
+
+The OAuth bootstrap requests YouTube's `youtube.force-ssl` scope plus read-only YouTube Analytics. This scope supports video uploads and playlist creation. If you previously authorized only `youtube.upload`, run the bootstrap again and grant the additional permission; update the cloud refresh token securely.
+
+
+To open the local API documentation from Windows without exposing port 8080 publicly, keep an SSH tunnel open in PowerShell:
+
+```powershell
+ssh -L 8080:127.0.0.1:8080 ubuntu@<ORACLE_PUBLIC_IP>
+```
+
+Then open `http://127.0.0.1:8080/docs` in the Windows browser. The same tunnel can be used to call the authenticated music and human-review endpoints.
+
+
+### Research without paid web search
+
+The release monitor stores source URLs from configured Manga Plus, VIZ and AniList adapters. Research fetches those linked pages directly before considering web search. If no approved search provider is available, it does not call a paid search API. The fact extractor must still produce at least three source-backed facts; otherwise the content item is marked `research_blocked` and script generation stops. This intentionally prefers a held item over an unsupported chapter/episode recap. Brave Search is treated as potentially billable and remains behind the default-off budget guard.
+
+Use `GET /research/blocked` to inspect items held for insufficient evidence and `POST /research/{content_id}/retry` after new official sources become available.
+
+
+### YouTube music playlists
+
+Create a playlist only from releases that have already been published to YouTube. The API rejects unpublished or failed releases rather than creating an incomplete playlist. Playlist creation and item insertion are durable jobs; item membership is checked against YouTube before insertion so a retried job does not duplicate entries.
+
+Example request:
+
+```json
+{
+  "content_ids": ["music-example-character-a", "music-example-character-b"],
+  "title": "Anime Villain Themes — Volume 1",
+  "description": "Original character-inspired tracks.",
+  "privacy_status": "unlisted"
+}
+```
+
+Use `GET /music/playlists` to monitor the remote playlist ID and per-video insertion state. If playlist creation has an ambiguous network outcome, the engine marks it `creation_unknown` and refuses to create a duplicate. Find the playlist in YouTube Studio, verify that it belongs to the channel, then submit its ID to `POST /music/playlists/{playlist_id}/reconcile` to resume adding videos safely.
+
+
+### YouTube playlist quota and crash recovery
+
+YouTube Data API playlist creation and playlist-item insertion each cost 50 quota units; listing playlist items costs 1 unit per request. A playlist containing 50 videos therefore costs up to 2,550 units before pagination or retries. The default project allocation is 10,000 units/day for most methods, separate from dedicated upload and search buckets. Monitor quota usage in Google Cloud Console before increasing batch sizes. See the [official quota table](https://developers.google.com/youtube/data/determine_quota_cost).
+
+The engine marks a playlist `creating` before sending the remote create request. If a worker exits during that request, the recovered job moves the record to `creation_unknown` instead of risking a duplicate playlist. Verify the result in YouTube Studio and use the reconcile endpoint. For a definitive failure or a partially populated playlist, correct the underlying issue and use the retry endpoint.
+
+
+### YouTube publishing operations
+
+See [YouTube publishing and quota guidance](docs/youtube-publishing.md) before completing OAuth or enabling unattended uploads.

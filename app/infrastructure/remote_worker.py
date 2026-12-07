@@ -73,7 +73,29 @@ class RemoteWorkerAgent:
             r.raise_for_status()
 
     async def run(self):
+        # Register this node before claiming work so controller health/capacity
+        # accounting includes remote workers from their first connection.
+        from app.infrastructure.preflight import probe_host
+        probe = probe_host()
+        await self.register(
+            cpu=float(probe.cpu_count),
+            memory_gb=float(probe.memory_mb or 1024) / 1024,
+            persistent=os.getenv("COMPUTE_PERSISTENT", "0") == "1",
+            burst=os.getenv("COMPUTE_BURST", "1") == "1",
+            max_heavy_jobs=int(os.getenv("MAX_HEAVY_JOBS", "1")),
+        )
+        last_heartbeat = asyncio.get_running_loop().time()
         while not self.stop_event.is_set():
+            now = asyncio.get_running_loop().time()
+            if now - last_heartbeat >= max(15, self.lease_seconds // 3):
+                await self.register(
+                    cpu=float(probe.cpu_count),
+                    memory_gb=float(probe.memory_mb or 1024) / 1024,
+                    persistent=os.getenv("COMPUTE_PERSISTENT", "0") == "1",
+                    burst=os.getenv("COMPUTE_BURST", "1") == "1",
+                    max_heavy_jobs=int(os.getenv("MAX_HEAVY_JOBS", "1")),
+                )
+                last_heartbeat = now
             job = await self.claim()
             if not job:
                 await asyncio.sleep(self.poll_seconds)
