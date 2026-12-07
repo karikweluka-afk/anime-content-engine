@@ -32,6 +32,8 @@ jobs:
         run: pip install -e .
       - name: Compile application and tests
         run: python -m compileall -q app scripts tests
+      - name: Validate deployment shell scripts
+        run: bash -n deploy/oracle/install.sh deploy/gcp/startup.sh
       - name: Validate provider and release configuration
         run: python scripts/validate_config.py
       - name: Run test suite

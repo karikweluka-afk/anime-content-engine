@@ -12,12 +12,13 @@ This directory contains the systemd installer for the controller/API and autonom
 
 ## Before installation
 
-From the repository root:
+After Python dependencies are installed in the project virtual environment, run these checks from the repository root:
 
 ```bash
-python3 scripts/validate_config.py
-python3 scripts/preflight.py
-python3 -m compileall -q app scripts tests
+. .venv/bin/activate
+python scripts/validate_config.py
+python scripts/preflight.py
+python -m compileall -q app scripts tests
 pytest -q
 ```
 

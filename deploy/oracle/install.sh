@@ -29,7 +29,6 @@ if [[ ! -f .env ]]; then
 fi
 
 chmod 600 .env
-python3 scripts/validate_config.py
 
 API_KEY="$(sed -n 's/^ACE_API_KEY=//p' .env | tail -n 1)"
 if [[ -z "$API_KEY" || "$API_KEY" == "replace-with-a-long-random-secret" || ${#API_KEY} -lt 32 ]]; then
@@ -45,13 +44,15 @@ if ! "$PYTHON_BIN" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3,
   echo "Python 3.11 or newer is required. Install python3.11 or python3.12 and rerun this installer." >&2
   exit 1
 fi
-if [[ "$(basename "$PYTHON_BIN")" == "python3.11" ]]; then
-  sudo apt-get install -y python3.11-venv
-fi
+case "$(basename "$PYTHON_BIN")" in
+  python3.11) sudo apt-get install -y python3.11-venv ;;
+  python3.12) sudo apt-get install -y python3.12-venv ;;
+esac
 "$PYTHON_BIN" -m venv .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -r requirements.txt
+python scripts/validate_config.py
 python scripts/init_db.py
 
 sudo chown -R "$APP_USER:$APP_USER" "$APP_DIR"
