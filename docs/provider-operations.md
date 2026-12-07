@@ -23,7 +23,9 @@ The model license and the inference host's API terms are separate. Apache 2.0 pe
 - Local eSpeak NG is the no-API-cost narration fallback. It is synthetic speech, not a voice clone.
 - Procedural artwork is the no-API-cost image fallback. It is not a substitute for licensed anime artwork.
 - Brave Search is an optional paid search integration and remains disabled unless its key and licensing review are supplied. The research pipeline can fetch configured official source URLs directly.
-- The music pipeline remains disabled by default. There is no currently verified, permanently free commercial vocal-music API configured. Do not enable paid Eleven Music or external GPU/ACE-Step compute without explicit budget approval.
+- **Long-form music has a no-quota local fallback:** `procedural-music` synthesizes original instrumental audio with Python's standard library and FFmpeg. It uses no hosted service, API key, quota, GPU, external samples, soundfonts, or model weights. It creates synth pads, bass, melodic motifs and percussion; it does not generate vocals. It is registered as the lowest-priority music provider and can run without paid-provider access.
+- Music scheduling remains disabled by default (`MUSIC_ENABLED=0`) so the owner can first review character profiles, generated samples and the desired cadence. Once configured, enabling the schedule does not enable paid services: keep `ALLOW_PAID_PROVIDERS=0`. The publication review gate still holds each release for owner approval.
+- Paid Eleven Music and external GPU/ACE-Step compute remain disabled. Vocal songs require a separately reviewed provider, account plan, API terms and commercial-output licence; there is no verified permanently free hosted vocal-music API in this configuration.
 - Research- or script-blocked items are reconsidered automatically when a text provider becomes available or linked source content changes. They are not retried hourly when neither input changes.
 - The engine blocks publication when source evidence, rights status, commercial asset licensing, or YouTube policy review is insufficient. A model's license does not clear copyrighted anime/manga material.
 
