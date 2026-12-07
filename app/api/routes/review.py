@@ -76,6 +76,7 @@ async def pending_reviews(
                 "copyright_status": meta.get("copyright_status"),
                 "copyright_scan_status": meta.get("copyright_scan_status"),
                 "third_party_content": meta.get("third_party_content", False),
+                "source_content_ids": meta.get("source_content_ids", []),
             })
     return {"pending": pending}
 
@@ -99,6 +100,34 @@ async def decide_review(
             raise HTTPException(status_code=409, detail="Only ready_to_publish content can be reviewed")
         meta = json.loads(row["metadata_json"] or "{}")
         if request.decision == "approve":
+            if row["type"] == "music_compilation":
+                source_ids = list(dict.fromkeys(meta.get("source_content_ids", [])))
+                if len(source_ids) < 2:
+                    raise HTTPException(status_code=409, detail="Compilation has no valid source-track list")
+                placeholders = ",".join("?" for _ in source_ids)
+                source_rows = conn.execute(
+                    f"SELECT id,metadata_json FROM content_items WHERE id IN ({placeholders})",
+                    source_ids,
+                ).fetchall()
+                if len(source_rows) != len(source_ids):
+                    raise HTTPException(status_code=409, detail="One or more compilation source tracks are missing")
+                for source_row in source_rows:
+                    source_meta = json.loads(source_row["metadata_json"] or "{}")
+                    if source_meta.get("human_review_required", True):
+                        raise HTTPException(
+                            status_code=409,
+                            detail=f"Source track {source_row['id']} must pass human review before its compilation",
+                        )
+                    if source_meta.get("copyright_status") not in {"original", "cleared"}:
+                        raise HTTPException(
+                            status_code=409,
+                            detail=f"Source track {source_row['id']} has unresolved copyright status",
+                        )
+                    if source_meta.get("third_party_content") and not source_meta.get("third_party_rights_cleared"):
+                        raise HTTPException(
+                            status_code=409,
+                            detail=f"Source track {source_row['id']} has unresolved third-party rights",
+                        )
             if request.rights_status is None or len(request.rights_evidence.strip()) < 10:
                 raise HTTPException(
                     status_code=422,
