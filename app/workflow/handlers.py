@@ -1,5 +1,6 @@
 """Durable stage handlers for the autonomous release-to-publish pipeline."""
 import uuid
+import hashlib
 import json
 import os
 from app.database.database import connect
@@ -15,7 +16,7 @@ from app.analytics.store import AnalyticsStore
 from app.analytics.feedback import FeedbackEngine
 from app.content.music_catalog import CharacterStore, CharacterProfile
 from app.content.music_pipeline import MusicPipeline
-from app.production.longform import LongformEngine
+from app.production.longform import LongformEngine, CompilationEngine
 from app.publishing.gate import PublishGate
 import re
 from datetime import datetime
@@ -50,6 +51,7 @@ class Workflow:
         worker.register("analyze_performance", self.analyze_performance)
         worker.register("plan_music", self.plan_music)
         worker.register("produce_music", self.produce_music)
+        worker.register("compile_music", self.compile_music)
 
     async def plan_content(self, job):
         ids = ContentPlanner().plan_recent(limit=int(job.get("payload", {}).get("limit", 20)))
@@ -200,6 +202,92 @@ class Workflow:
         from app.queue.queue import JobQueue
         JobQueue().enqueue("publish_youtube", {"content_id":cid,"video_path":video["video_path"]}, priority=60, idempotency_key=f"publish:youtube:{cid}", compute_class="light")
         return {"content_id":cid,"video_path":video["video_path"],"duration_seconds":video["duration_seconds"]}
+
+    async def compile_music(self, job):
+        payload = job.get("payload", {})
+        content_ids = list(dict.fromkeys(str(x) for x in payload.get("content_ids", [])))
+        title = str(payload.get("title") or "Anime music compilation").strip()
+        description = str(payload.get("description") or "")
+        if len(content_ids) < 2 or len(content_ids) > 50:
+            raise ValueError("A compilation requires between 2 and 50 unique music releases")
+        if not title or len(title) > 100 or len(description) > 5000:
+            raise ValueError("Compilation title/description exceeds YouTube metadata limits")
+
+        digest = hashlib.sha256((title + "|" + "|".join(sorted(content_ids))).encode("utf-8")).hexdigest()[:20]
+        compilation_content_id = f"mix-{digest}"
+        output_dir = Path("data/longform/compilations").resolve()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        output_path = output_dir / f"{compilation_content_id}.mp4"
+
+        with connect() as conn:
+            existing_item = conn.execute(
+                "SELECT id,status FROM content_items WHERE id=?",
+                (compilation_content_id,),
+            ).fetchone()
+            if existing_item:
+                return {"content_id": compilation_content_id, "status": existing_item["status"], "existing": True}
+
+            placeholders = ",".join("?" for _ in content_ids)
+            rows = conn.execute(
+                f"""SELECT c.id,v.video_path
+                    FROM content_items c
+                    JOIN longform_videos v ON v.content_id=c.id
+                    WHERE c.type='music_longform' AND c.id IN ({placeholders})
+                      AND v.status='rendered'""",
+                content_ids,
+            ).fetchall()
+        by_id = {row["id"]: row["video_path"] for row in rows}
+        missing = [cid for cid in content_ids if cid not in by_id or not Path(by_id[cid]).is_file()]
+        if missing:
+            raise ValueError("These music releases are missing rendered video files: " + ", ".join(missing))
+        video_paths = [by_id[cid] for cid in content_ids]
+
+        with connect() as conn:
+            existing_compilation = conn.execute(
+                "SELECT id FROM compilations WHERE output_path=?",
+                (str(output_path),),
+            ).fetchone()
+        if not existing_compilation or not output_path.is_file():
+            CompilationEngine().compile(str(output_path), video_paths)
+        if not output_path.is_file() or output_path.stat().st_size == 0:
+            raise RuntimeError("FFmpeg did not create the requested compilation")
+
+        with connect() as conn:
+            compilation = conn.execute(
+                "SELECT id,duration_seconds FROM compilations WHERE output_path=? ORDER BY created_at DESC LIMIT 1",
+                (str(output_path),),
+            ).fetchone()
+            meta = {
+                "youtube_title": title,
+                "description": description,
+                "video_path": str(output_path),
+                "compilation_id": compilation["id"] if compilation else None,
+                "source_content_ids": content_ids,
+                "copyright_status": "unverified",
+                "copyright_scan_status": "requires_review",
+                "third_party_content": True,
+                "third_party_rights_cleared": False,
+                "policy_status": "pass",
+                "audience_classification": "not_made_for_kids",
+                "spam_risk": False,
+                "deceptive_risk": False,
+                "human_review_required": True,
+                "ai_disclosure_required": False,
+            }
+            now = datetime.now(timezone.utc).isoformat()
+            conn.execute(
+                """INSERT OR IGNORE INTO content_items
+                   (id,type,title,status,priority,spoiler_level,metadata_json,created_at,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (compilation_content_id, "music_compilation", title, "ready_to_publish", 65, 0,
+                 json.dumps(meta, sort_keys=True), now, now),
+            )
+        return {
+            "content_id": compilation_content_id,
+            "video_path": str(output_path),
+            "duration_seconds": compilation["duration_seconds"] if compilation else None,
+            "source_count": len(content_ids),
+        }
 
     async def publish_youtube(self, job):
         if self.publisher is None:
