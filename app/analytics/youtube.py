@@ -8,6 +8,26 @@ class YouTubeAnalyticsClient:
         self.oauth = oauth or YouTubeOAuth()
         self.timeout = timeout
 
+    async def query_video_view_counts(self, video_ids):
+        """Return public lifetime view counts for up to 50 YouTube videos per request."""
+        ids = [str(item) for item in video_ids if item]
+        if not ids:
+            return []
+        if len(ids) > 50:
+            raise ValueError("YouTube videos.list accepts at most 50 video IDs per request")
+        token = await self.oauth.access_token()
+        headers = {"Authorization": f"Bearer {token}"}
+        params = {"part": "statistics", "id": ",".join(ids), "maxResults": "50"}
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            response = await client.get("https://www.googleapis.com/youtube/v3/videos",
+                                        params=params, headers=headers)
+        if response.status_code >= 400:
+            raise RuntimeError(f"YouTube video statistics query failed: {response.status_code} {response.text[:1000]}")
+        return [
+            {"video": item.get("id"), "views": item.get("statistics", {}).get("viewCount", "0")}
+            for item in response.json().get("items", [])
+        ]
+
     async def query_video_views(self, channel_id, start_date=None, end_date=None, video_ids=None):
         """Return per-video view totals for a bounded period, sorted highest first."""
         end = end_date or (date.today() - timedelta(days=1))
