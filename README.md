@@ -160,9 +160,14 @@ Example profile request:
 }
 ```
 
-### Character IP and publication review
+### Human review and publication
 
-Character-inspired releases are generated as original music, but character names and source-series references can still raise copyright, trademark, likeness, or derivative-work questions. The pipeline therefore marks these releases and their artwork as rights-unverified and holds them at the publication gate for human rights review. A provider's commercial-use terms do not grant rights to an anime character or franchise. Do not change these flags to cleared unless the relevant rights have actually been obtained or the work has been redesigned as wholly original material.
+Chapter/episode summaries and character-inspired music are held for human rights review before upload. Character names, source-series references, manga/anime plot expression, generated likenesses, and artwork can raise copyright, trademark, likeness, or derivative-work questions. A provider's commercial-use terms do not grant rights to an anime character or franchise.
+
+- `GET /review/pending` — list completed releases waiting for human review.
+- `POST /review/{content_id}` — approve, reject, or hold a release. Approval requires a reviewer, an explicit audience classification, a rights status (`original` or `cleared`), and a meaningful rights-evidence note. If realistic altered/synthetic content requires disclosure, approval also requires that disclosure to be confirmed.
+
+An approval is a recorded human attestation, not legal verification by the engine. Only approve material when you have a defensible basis for the rights and platform-policy decisions. A provider's commercial-use terms do not grant rights to third-party characters or franchises.
 
 
 ## Optional image-generation provider
@@ -194,3 +199,19 @@ curl http://127.0.0.1:8080/health
 ```
 
 This installer is a deployment artifact only; it does not change a running server until you execute it.
+
+
+Human review example:
+
+```json
+{
+  "decision": "approve",
+  "reviewer": "channel-owner",
+  "notes": "Reviewed script, visuals, audience classification and source provenance.",
+  "rights_status": "original",
+  "rights_evidence": "Describe why this release is original or identify the actual license/permission.",
+  "audience_classification": "not_made_for_kids",
+  "ai_disclosure_required": false,
+  "ai_disclosed": false
+}
+```
