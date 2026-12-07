@@ -198,11 +198,11 @@ async def reconcile_youtube_playlist(
         row = conn.execute("SELECT * FROM youtube_playlists WHERE id=?", (playlist_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Playlist record not found")
-        if row["status"] not in {"creation_unknown", "creating"} or row["youtube_playlist_id"]:
-            raise HTTPException(status_code=409, detail="Only an in-progress or uncertain playlist creation can be reconciled")
+        if row["status"] != "creation_unknown" or row["youtube_playlist_id"]:
+            raise HTTPException(status_code=409, detail="Wait until the worker marks playlist creation as uncertain, then reconcile it")
         cur = conn.execute(
             """UPDATE youtube_playlists SET youtube_playlist_id=?,status='adding_items',
-               error=NULL,updated_at=datetime('now') WHERE id=? AND status IN ('creation_unknown','creating')
+               error=NULL,updated_at=datetime('now') WHERE id=? AND status='creation_unknown'
                AND youtube_playlist_id IS NULL""",
             (request.youtube_playlist_id, playlist_id),
         )

@@ -225,3 +225,28 @@ def test_playlist_reconcile_and_enqueue_are_atomic(client, monkeypatch):
         ).fetchone()
     assert row["youtube_playlist_id"] is None
     assert row["status"] == "creation_unknown"
+
+def test_playlist_reconcile_rejects_creation_still_in_progress(client):
+    import json
+    from datetime import datetime, timezone
+    from app.database.database import connect
+    now = datetime.now(timezone.utc).isoformat()
+    with connect() as conn:
+        conn.execute(
+            """INSERT INTO youtube_playlists
+               (id,title,description,privacy_status,status,content_ids_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            ("active-create", "Active Mix", "", "private", "creating", json.dumps([]), now, now),
+        )
+    response = client.post(
+        "/music/playlists/active-create/reconcile",
+        json={"youtube_playlist_id": "PLabcdef12345"},
+        headers=auth(),
+    )
+    assert response.status_code == 409
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT youtube_playlist_id,status FROM youtube_playlists WHERE id='active-create'"
+        ).fetchone()
+    assert row["youtube_playlist_id"] is None
+    assert row["status"] == "creating"
