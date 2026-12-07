@@ -344,7 +344,7 @@ class Workflow:
         if not channel_id:
             raise RuntimeError("YOUTUBE_CHANNEL_ID is required to rank monthly music mixes by views")
         month = str(payload.get("month") or datetime.now(timezone.utc).strftime("%Y-%m"))
-        if not re.fullmatch(r"\\d{4}-\\d{2}", month):
+        if not re.fullmatch(r"\d{4}-\d{2}", month):
             raise ValueError("month must use YYYY-MM format")
 
         with connect() as conn:
