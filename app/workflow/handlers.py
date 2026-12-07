@@ -68,7 +68,18 @@ class Workflow:
             item = conn.execute("SELECT source_event_id,status FROM content_items WHERE id=?", (content_id,)).fetchone()
         if not item:
             raise KeyError(content_id)
-        await ResearchEngine(self.router).research(item["source_event_id"])
+        research_result = await ResearchEngine(self.router).research(item["source_event_id"])
+        if research_result.get("status") != "complete":
+            with connect() as conn:
+                current = conn.execute("SELECT metadata_json FROM content_items WHERE id=?", (content_id,)).fetchone()
+                meta = json.loads(current["metadata_json"] or "{}") if current else {}
+                meta["research_status"] = "insufficient_evidence"
+                meta["research_result"] = research_result
+                conn.execute(
+                    "UPDATE content_items SET status='research_blocked', metadata_json=?, updated_at=datetime('now') WHERE id=?",
+                    (json.dumps(meta, sort_keys=True), content_id),
+                )
+            return {"content_id": content_id, "status": "research_blocked", "facts_extracted": research_result.get("facts_extracted", 0)}
         intelligence = ContentIntelligence().analyze_and_persist(item["source_event_id"])
         with connect() as conn:
             current = conn.execute("SELECT metadata_json FROM content_items WHERE id=?", (content_id,)).fetchone()
