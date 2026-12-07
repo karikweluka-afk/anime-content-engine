@@ -310,7 +310,7 @@ class Workflow:
             title=item["title"] if item else content_id,
             description=meta.get("description", ""),
             tags=meta.get("tags", []),
-            privacy=meta.get("privacy", "private"),
+            privacy=meta.get("privacy_status", meta.get("privacy", "private")),
             category_id=str(meta.get("category_id", "24")),
             made_for_kids=(meta.get("audience_classification") == "made_for_kids"),
             contains_synthetic_media=bool(meta.get("ai_disclosure_required") and meta.get("ai_disclosed")),
@@ -327,7 +327,9 @@ class Workflow:
             # A transport failure after YouTube may have accepted bytes is not
             # a definitive failure. Keep the publication claim locked so a
             # retry cannot create a duplicate video.
-            if not getattr(exc, "outcome_unknown", False):
+            if getattr(exc, "outcome_unknown", False):
+                self.publications.mark_unknown(publication["id"], exc)
+            else:
                 self.publications.fail(publication["id"], exc)
             raise
         self.publications.complete(publication["id"], result)
