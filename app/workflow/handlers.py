@@ -370,8 +370,11 @@ class Workflow:
                 "SELECT id FROM compilations WHERE output_path=?",
                 (str(output_path),),
             ).fetchone()
+        mix_target_seconds = int(os.getenv("MUSIC_MIX_TARGET_SECONDS", "1800"))
+        if not 1800 <= mix_target_seconds <= 3600:
+            raise ValueError("MUSIC_MIX_TARGET_SECONDS must be between 1800 and 3600")
         if not existing_compilation or not output_path.is_file():
-            CompilationEngine().compile(str(output_path), video_paths)
+            CompilationEngine().compile(str(output_path), video_paths, target_seconds=mix_target_seconds)
         if not output_path.is_file() or output_path.stat().st_size == 0:
             raise RuntimeError("FFmpeg did not create the requested compilation")
 
