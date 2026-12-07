@@ -77,6 +77,10 @@ async def pending_reviews(
                 "copyright_scan_status": meta.get("copyright_scan_status"),
                 "third_party_content": meta.get("third_party_content", False),
                 "source_content_ids": meta.get("source_content_ids", []),
+                "ai_disclosure_required": meta.get("ai_disclosure_required", False),
+                "ai_disclosed": meta.get("ai_disclosed", False),
+                "audience_classification": meta.get("audience_classification"),
+                "policy_status": meta.get("policy_status"),
             })
     return {"pending": pending}
 
