@@ -179,7 +179,7 @@ An approval is a recorded human attestation, not legal verification by the engin
 
 An OpenAI-compatible Pollinations image adapter is configured at `https://gen.pollinations.ai/v1/images/generations`. Set `POLLINATIONS_API_KEY` to a secret key from the provider. The adapter accepts the OpenAI-style `data[0].b64_json` response as well as direct image bytes or URL responses.
 
-It is deliberately registered as `requires_review`. The provider's current API uses secret keys and model/provider-specific terms; a free allowance or a model being listed in the catalog is not proof of commercial-use rights. Review the selected model's upstream license and account terms before changing its `license_status` to `commercial_ok`. See the [Pollinations API documentation](https://gen.pollinations.ai/docs) and its [Terms of Service](https://github.com/pollinations/pollinations/blob/main/pollinations.ai/public/legal/TERMS_OF_SERVICE.md).
+It is deliberately registered as `requires_review` and `cost_tier: paid`, so it is also blocked by the default-off budget guard. The provider's current API uses secret keys and model/provider-specific terms; a free allowance or a model being listed in the catalog is not proof of commercial-use rights. Review the selected model's upstream license and account terms before changing its `license_status` to `commercial_ok`. See the [Pollinations API documentation](https://gen.pollinations.ai/docs) and its [Terms of Service](https://github.com/pollinations/pollinations/blob/main/pollinations.ai/public/legal/TERMS_OF_SERVICE.md).
 
 
 ## Oracle Cloud unattended deployment
@@ -258,7 +258,7 @@ Compilations are also held for human rights and audience review before YouTube u
 
 ## Paid-provider safety guard
 
-Paid TTS and music providers carry `cost_tier: paid`; ACE-Step carries `cost_tier: external_compute`. The provider manager does not attach these adapters unless `ALLOW_PAID_PROVIDERS=1`. The default is `0`, and the Eleven Music and ACE-Step music entries are additionally disabled in provider configuration. Enabling a paid provider therefore requires multiple deliberate configuration changes; no paid API or external GPU job should run by default.
+Potentially billable search, LLM, image, TTS and music providers carry `cost_tier: paid`; ACE-Step carries `cost_tier: external_compute`. The provider manager does not attach these adapters unless `ALLOW_PAID_PROVIDERS=1`. The default is `0`, and the Eleven Music and ACE-Step music entries are additionally disabled in provider configuration. Enabling a paid provider therefore requires multiple deliberate configuration changes; no paid API or external GPU job should run by default.
 
 An Eleven Music adapter is retained for future use, but it is disabled and requires a paid subscription plus a separate commercial-rights review. It is not part of the no-cost baseline.
 
