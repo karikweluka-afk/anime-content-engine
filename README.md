@@ -146,7 +146,7 @@ The authenticated API exposes the long-form music catalog and production queue:
 - `POST /music/compile` — combine 2–50 rendered music videos into a long-form compilation.
 - `GET /music/compilations` — inspect compilation status.
 
-All routes require `X-API-Key: $ACE_API_KEY`. The worker schedules a daily `plan_music` pass; configure `MUSIC_POLL_SECONDS` and `MUSIC_BATCH_LIMIT` to change the interval and batch size.
+All routes require `X-API-Key: $ACE_API_KEY`. The worker schedules a daily `plan_music` pass; configure `MUSIC_POLL_SECONDS` and `MUSIC_BATCH_LIMIT` to change the interval and batch size. Set `MUSIC_REPEAT_RELEASES=1` to generate a new version for existing character profiles on each scheduled pass; the default `0` creates only the first release per profile.
 
 Example profile request:
 
