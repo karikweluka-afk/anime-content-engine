@@ -59,14 +59,18 @@ def test_planner_selects_big_moment_and_persists_intelligence():
     with connect() as conn:
         conn.execute("INSERT INTO release_event_sources VALUES (?,?)", (event_id, sid))
     created = ContentPlanner().plan_recent()
-    assert len(created) == 1
+    assert len(created) == 2
     with connect() as conn:
-        row = conn.execute("SELECT type,spoiler_level,metadata_json FROM content_items WHERE id=?", (created[0],)).fetchone()
+        rows = conn.execute("SELECT type,title,spoiler_level,metadata_json FROM content_items WHERE source_event_id=? ORDER BY type", (event_id,)).fetchall()
+        row = next(item for item in rows if item["type"] == "big_moment")
         intel = conn.execute("SELECT * FROM content_intelligence WHERE release_event_id=?", (event_id,)).fetchone()
-    assert row["type"] == "big_moment"
+    assert {item["type"] for item in rows} == {"chapter_summary", "big_moment"}
+    assert row["title"].startswith("Power-Up Breakdown:")
     assert row["spoiler_level"] == 3
     assert json.loads(row["metadata_json"])["content_intelligence"]["primary_angle"] == "power_up"
     assert intel is not None
+    # Replanning the same release is idempotent.
+    assert ContentPlanner().plan_recent() == []
 
 import asyncio
 from app.workflow.handlers import Workflow
