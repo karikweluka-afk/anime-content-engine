@@ -393,8 +393,8 @@ class Workflow:
             # Zero-view releases are still valid candidates. Only omit a video
             # when the statistics response did not contain its ID at all.
             if genre in row_genres and video_id in views_by_video and Path(row["video_path"]).is_file():
-                eligible.append({**dict(row), "period_views": views})
-        eligible.sort(key=lambda item: (-item["period_views"], item["id"]))
+                eligible.append({**dict(row), "lifetime_views": views})
+        eligible.sort(key=lambda item: (-item["lifetime_views"], item["id"]))
         selected = []
         duration_total = 0.0
         for item in eligible[:50]:
@@ -430,13 +430,13 @@ class Workflow:
                 "description": description,
                 "genre": genre,
                 "mix_month": month,
-                "selected_view_counts": {item["id"]: item["period_views"] for item in selected},
+                "selected_view_counts": {item["id"]: item["lifetime_views"] for item in selected},
                 "target_seconds": target_seconds,
             }
         })
         return {**result, "status": result.get("status", "created"), "genre": genre,
                 "month": month, "selected_tracks": len(ids),
-                "selection": [{"content_id": x["id"], "views": x["period_views"]} for x in selected]}
+                "selection": [{"content_id": x["id"], "views": x["lifetime_views"]} for x in selected]}
 
     async def compile_music(self, job):
         payload = job.get("payload", {})
