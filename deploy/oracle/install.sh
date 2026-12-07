@@ -24,7 +24,7 @@ if grep -q '^ACE_API_KEY=replace-with-a-long-random-secret$' .env || ! grep -q '
 fi
 
 sudo apt-get update
-sudo apt-get install -y python3-venv python3-pip ffmpeg git
+sudo apt-get install -y python3-venv python3-pip ffmpeg espeak-ng git
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip
