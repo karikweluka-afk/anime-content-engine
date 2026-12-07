@@ -99,7 +99,7 @@ class ProductionEngine:
         with database.connect() as conn:
             row = conn.execute("SELECT metadata_json FROM content_items WHERE id=?", (content_id,)).fetchone()
             meta = json.loads(row["metadata_json"] or "{}") if row else {}
-            meta.update({"narration": narration, "copyright_status": "original", "copyright_scan_status": "not_needed_original", "third_party_content": False, "third_party_rights_cleared": True, "policy_status": "pass", "audience_classification": "not_made_for_kids", "spam_risk": False, "deceptive_risk": False, "human_review_required": False, "ai_disclosure_required": False})
+            meta.update({"narration": narration, "copyright_status": "unverified", "copyright_scan_status": "requires_review", "third_party_content": True, "third_party_rights_cleared": False, "policy_status": "pass", "audience_classification": "not_made_for_kids", "spam_risk": False, "deceptive_risk": False, "human_review_required": True, "ai_disclosure_required": False})
             conn.execute("UPDATE content_items SET metadata_json=? WHERE id=?", (json.dumps(meta, sort_keys=True), content_id))
         manifest.state = ProductionState.READY_TO_PUBLISH.value if qa["ok"] else ProductionState.FAILED.value
         self._save_manifest(manifest)
