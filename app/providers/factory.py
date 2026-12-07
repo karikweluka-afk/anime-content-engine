@@ -9,6 +9,7 @@ from app.providers.tts.espeak import EspeakTTSAdapter
 from app.providers.music.ace_step import ACEStepAdapter
 from app.providers.music.eleven_music import ElevenMusicAdapter
 from app.providers.music.http_music import HTTPMusicAdapter
+from app.providers.music.procedural import ProceduralMusicAdapter
 from app.providers.image.http_image import HTTPImageAdapter
 from app.providers.image.procedural import ProceduralImageAdapter
 
@@ -35,6 +36,8 @@ def build_adapter(provider):
         return ElevenMusicAdapter(pid, meta.get("api_key_env", "ELEVENLABS_API_KEY"), meta.get("model", "music_v2_5"))
     if adapter == "http_music":
         return HTTPMusicAdapter(pid, meta["base_url"], meta.get("api_key_env"), meta.get("generate_path", "/generate"), meta.get("poll_path", "/result"))
+    if adapter == "procedural_music":
+        return ProceduralMusicAdapter(pid)
     if adapter == "http_image":
         return HTTPImageAdapter(pid, meta["base_url"], meta.get("path", "/generate"), meta.get("api_key_env"), default_model=meta.get("model"))
     if adapter == "procedural_image":

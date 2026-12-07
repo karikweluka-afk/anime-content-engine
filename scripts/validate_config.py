@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PROVIDER_KINDS = {"llm", "search", "tts", "music", "image"}
 PROVIDER_ADAPTERS = {
     "gemini", "groq", "openrouter", "brave_search", "elevenlabs", "playht",
-    "espeak", "ace_step", "eleven_music", "http_music", "http_image",
+    "espeak", "ace_step", "eleven_music", "http_music", "procedural_music", "http_image",
     "procedural_image",
 }
 RELEASE_ADAPTERS = {"official_page", "rss", "viz_catalog", "manga_plus", "anilist"}

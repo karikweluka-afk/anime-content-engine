@@ -240,9 +240,13 @@ The Oracle installer installs `espeak-ng`; Pillow is installed from `requirement
 The configured `openrouter-gemma4-free` provider pins `google/gemma-4-26b-a4b-it:free`, rather than the changing `openrouter/free` model pool. Gemma 4 is published under Apache-2.0; OpenRouter currently lists this exact model variant at zero token price. The free endpoint is rate-limited (currently 20 requests/minute and 50 requests/day before the account has purchased credits), so treat the quota as a ceiling, not a guaranteed service level. The generic `openrouter-free`, Gemini, and Groq entries remain `requires_review` because their model/provider terms or free-tier data policies depend on the selected endpoint. Review the exact model and provider terms before enabling them as commercial fallbacks.
 
 
-## Long-form music inference requirement
+## Long-form music generation and no-cost fallback
 
-There is currently no verified, permanently free commercial API for vocal music generation in the configured pool, and the Oracle Always Free VM has no GPU. To avoid unexpected charges or failed scheduled jobs, both ACE-Step external compute and hosted paid music generation are disabled, and `MUSIC_ENABLED=0` by default. The music profile and compilation workflows are implemented, but automatic song generation stays off until a genuinely free commercial provider is available and reviewed. Do not enable an external GPU endpoint or paid provider without an explicit budget decision.
+The music pool now includes `procedural-music`, an original local instrumental synthesizer built with the Python standard library and FFmpeg. It composes chord beds, bass, melodic motifs and synthesized percussion from the character's musical direction. It uses no external samples, soundfonts, model weights, hosted API, API key, quota or GPU. It is an instrumental fallback, not a vocal-song generator; when it is the highest-priority approved provider, the worker skips lyric-generation calls rather than generating unused lyrics. Audio provenance records the synthesis method, BPM, deterministic seed and instrumental status.
+
+The procedural provider is marked `commercial_ok` because it synthesizes original audio without third-party recordings or model weights. This does not clear rights to anime characters, series names, franchise-derived themes, artwork or other third-party material. Existing human rights review remains mandatory. The fallback has priority 1000, so any explicitly approved higher-priority music provider is tried first. ACE-Step external compute and hosted paid music generation remain disabled; `ALLOW_PAID_PROVIDERS=0` remains the default. `MUSIC_ENABLED=0` remains the safe scheduling default and must be deliberately enabled after deployment and profile review.
+
+The local synthesizer produces instrumental tracks only. For vocal songs, use a music provider whose exact account plan, API terms and commercial-output licence have been reviewed. Do not treat an open-source code licence as automatic permission for every model checkpoint or generated output. See [procedural music operations](docs/procedural-music.md).
 
 
 Compilation request example:

@@ -297,17 +297,28 @@ class Workflow:
         meta=json.loads(item["metadata_json"] or "{}")
         m=meta.get("music") or {}
         profile=CharacterProfile(m["character"],m["anime"],m.get("personality",""),m.get("story",""),m.get("relationships",""),m.get("emotional_state",""),m.get("aesthetic",""),m.get("musical_direction",""))
-        lyrics=await self.music.generate_lyrics(profile,self.router,duration=int(os.getenv("MUSIC_DEFAULT_DURATION", "180")),content_id=cid)
+        music_providers = []
+        registry = getattr(self.router, "registry", None)
+        if registry is not None:
+            try:
+                music_providers = registry.available("music_generation", commercial_only=True)
+            except TypeError:
+                music_providers = registry.available("music_generation")
+        procedural_primary = bool(music_providers and music_providers[0].get("id") == "procedural-music")
+        duration = int(os.getenv("MUSIC_DEFAULT_DURATION", "180"))
+        # The local fallback is instrumental by design; do not spend scarce LLM
+        # quota generating lyrics that the synthesizer cannot perform.
+        lyrics = "" if procedural_primary else await self.music.generate_lyrics(profile,self.router,duration=duration,content_id=cid)
         with connect() as conn:
             conn.execute("UPDATE content_items SET metadata_json=?,updated_at=datetime('now') WHERE id=?",(json.dumps({**meta,"lyrics":lyrics},sort_keys=True),cid))
-        result=await self.music.create_song(profile,lyrics=lyrics,title=item["title"],duration=int(os.getenv("MUSIC_DEFAULT_DURATION", "180")),content_id=cid)
+        result=await self.music.create_song(profile,lyrics=lyrics,title=item["title"],duration=duration,content_id=cid)
         image=await self.music.engine.create_thumbnail(cid,prompt=f"Create distinct original symbolic album artwork exploring themes associated with {profile.character} from {profile.anime}; aesthetic: {profile.aesthetic}. Do not depict the named character, copy any costume, face, logo, emblem, recognizable scene, or existing artwork. Use an original visual metaphor and no text.")
         video=self.music.engine.render_visualizer(cid,result["audio_path"],image_path=image["path"])
         qa=self.music.engine.validate(video["video_path"],min_seconds=max(30,int(os.getenv("MUSIC_MIN_SECONDS","60"))))
         if not qa["ok"]:
             exc=RuntimeError("Long-form music QA failed: "+"; ".join(qa["errors"])); exc.retryable=False; raise exc
         with connect() as conn:
-            meta.update({"lyrics":lyrics,"music_result":result,"thumbnail":image,"video":video,
+            meta.update({"lyrics":lyrics,"music_result":result,"music_mode":"instrumental_procedural" if procedural_primary else "provider_generated","thumbnail":image,"video":video,
                          "copyright_status":"unverified","copyright_scan_status":"requires_review","third_party_content":True,"third_party_rights_cleared":False,
                          "policy_status":"pass","audience_classification":"not_made_for_kids","spam_risk":False,"deceptive_risk":False,"human_review_required":True,
                          "ai_disclosure_required":False})

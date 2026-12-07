@@ -141,6 +141,20 @@ providers:
       cost_tier: external_compute
     capacity: {}
 
+  # Original local instrumental fallback. Uses only standard-library synthesis
+  # and FFmpeg; no model weights, samples, API key, network call or quota.
+  - id: procedural-music
+    kind: music
+    adapter: procedural_music
+    capabilities: [music_generation]
+    license_status: commercial_ok
+    enabled: true
+    metadata:
+      pool_priority: 1000
+      cost_tier: free
+      instrumental_only: true
+    capacity: {}
+
   # Optional hosted image generation. Keep blocked from monetized publishing
   # until the selected model/provider license has been reviewed.
   - id: pollinations-image
