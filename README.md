@@ -301,3 +301,5 @@ Then open `http://127.0.0.1:8080/docs` in the Windows browser. The same tunnel c
 ### Research without paid web search
 
 The release monitor stores source URLs from configured Manga Plus, VIZ and AniList adapters. Research fetches those linked pages directly before considering web search. If no approved search provider is available, it does not call a paid search API. The fact extractor must still produce at least three source-backed facts; otherwise the content item is marked `research_blocked` and script generation stops. This intentionally prefers a held item over an unsupported chapter/episode recap. Brave Search is treated as potentially billable and remains behind the default-off budget guard.
+
+Use `GET /research/blocked` to inspect items held for insufficient evidence and `POST /research/{content_id}/retry` after new official sources become available.
