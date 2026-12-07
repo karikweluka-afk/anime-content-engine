@@ -2,6 +2,7 @@
 import uuid
 import hashlib
 import json
+import hashlib
 import os
 from app.database.database import connect, PROJECT_ROOT
 from app.content.planner import ContentPlanner
@@ -27,6 +28,29 @@ def _safe_music_id(anime, character):
         value=re.sub(r"[^a-zA-Z0-9]+", "-", str(value)).strip("-").lower()
         return value[:80] or "unknown"
     return f"music-{slug(anime)}-{slug(character)}"
+
+
+def _available_text_provider_ids(router):
+    registry = getattr(router, "registry", None)
+    if registry is None:
+        return []
+    try:
+        rows = registry.available("text_generation", commercial_only=True)
+    except TypeError:
+        rows = registry.available("text_generation")
+    return sorted(row["id"] for row in rows if isinstance(row, dict) and row.get("id"))
+
+
+def _research_source_signature(conn, release_event_id):
+    rows = conn.execute(
+        """SELECT s.id,s.checksum
+           FROM release_event_sources es
+           JOIN sources s ON s.id=es.source_id
+           WHERE es.release_event_id=?
+           ORDER BY s.id""",
+        (release_event_id,),
+    ).fetchall()
+    return [f"{row['id']}:{row['checksum'] or ''}" for row in rows]
 
 
 class Workflow:
@@ -61,6 +85,46 @@ class Workflow:
         q = JobQueue()
         for cid in ids:
             q.enqueue("research_release", {"content_id": cid}, priority=80, idempotency_key=f"research:{cid}", compute_class="light")
+
+        # Revisit blocked items only when a meaningful input changed: a new or
+        # updated source, or a text provider becoming available after keys or
+        # quota were restored. This avoids both permanent dead-ends and hourly
+        # retry loops when the evidence itself has not improved.
+        provider_ids = _available_text_provider_ids(self.router)
+        with connect() as conn:
+            blocked = conn.execute(
+                """SELECT id,source_event_id,metadata_json FROM content_items
+                   WHERE status='research_blocked' ORDER BY updated_at ASC LIMIT ?""",
+                (int(job.get("payload", {}).get("limit", 20)),),
+            ).fetchall()
+        for item in blocked:
+            meta = json.loads(item["metadata_json"] or "{}")
+            previous_providers = sorted(meta.get("research_provider_ids") or [])
+            previous_sources = sorted(meta.get("research_source_signature") or [])
+            with connect() as conn:
+                current_sources = _research_source_signature(conn, item["source_event_id"])
+                active_rows = conn.execute(
+                    """SELECT payload_json FROM jobs
+                       WHERE type='research_release' AND status IN ('pending','running')"""
+                ).fetchall()
+            active = False
+            for active_row in active_rows:
+                try:
+                    if json.loads(active_row["payload_json"] or "{}").get("content_id") == item["id"]:
+                        active = True
+                        break
+                except (TypeError, ValueError):
+                    continue
+            if active or (previous_providers == provider_ids and previous_sources == current_sources):
+                continue
+            fingerprint = hashlib.sha256(
+                json.dumps({"providers": provider_ids, "sources": current_sources}, sort_keys=True).encode("utf-8")
+            ).hexdigest()[:16]
+            q.enqueue(
+                "research_release", {"content_id": item["id"]}, priority=80,
+                idempotency_key=f"research-retry:{item['id']}:{fingerprint}",
+                compute_class="light",
+            )
         return ids
 
     async def research_release(self, job):
@@ -70,12 +134,17 @@ class Workflow:
         if not item:
             raise KeyError(content_id)
         research_result = await ResearchEngine(self.router).research(item["source_event_id"])
+        provider_ids = _available_text_provider_ids(self.router)
+        with connect() as conn:
+            source_signature = _research_source_signature(conn, item["source_event_id"])
         if research_result.get("status") != "complete":
             with connect() as conn:
                 current = conn.execute("SELECT metadata_json FROM content_items WHERE id=?", (content_id,)).fetchone()
                 meta = json.loads(current["metadata_json"] or "{}") if current else {}
                 meta["research_status"] = "insufficient_evidence"
                 meta["research_result"] = research_result
+                meta["research_provider_ids"] = provider_ids
+                meta["research_source_signature"] = source_signature
                 conn.execute(
                     "UPDATE content_items SET status='research_blocked', metadata_json=?, updated_at=datetime('now') WHERE id=?",
                     (json.dumps(meta, sort_keys=True), content_id),
@@ -86,6 +155,8 @@ class Workflow:
             current = conn.execute("SELECT metadata_json FROM content_items WHERE id=?", (content_id,)).fetchone()
             meta = json.loads(current["metadata_json"] or "{}") if current else {}
             meta["content_intelligence"] = intelligence
+            meta["research_provider_ids"] = provider_ids
+            meta["research_source_signature"] = source_signature
             conn.execute(
                 "UPDATE content_items SET status='researched', spoiler_level=?, metadata_json=?, updated_at=datetime('now') WHERE id=?",
                 (int(intelligence["spoiler_level"]), json.dumps(meta, sort_keys=True), content_id),
