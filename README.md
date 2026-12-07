@@ -169,6 +169,8 @@ Chapter/episode summaries and character-inspired music are held for human rights
 
 - `GET /review/pending` — list completed releases waiting for human review.
 - `POST /review/{content_id}` — approve, reject, or hold a release. Approval requires a reviewer, an explicit audience classification, a rights status (`original` or `cleared`), and a meaningful rights-evidence note. If realistic altered/synthetic content requires disclosure, approval also requires that disclosure to be confirmed.
+- `GET /review/publications/stuck` — inspect uploads whose final YouTube outcome is uncertain.
+- `POST /review/publications/{content_id}/reconcile` — confirm an ambiguous upload as completed (with its YouTube video ID) or confirm it was not uploaded and safely queue a retry.
 
 An approval is a recorded human attestation, not legal verification by the engine. Only approve material when you have a defensible basis for the rights and platform-policy decisions. A provider's commercial-use terms do not grant rights to third-party characters or franchises.
 
