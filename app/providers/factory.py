@@ -1,3 +1,4 @@
+import os
 import json
 from app.providers.llm.gemini import GeminiAdapter
 from app.providers.llm.openai_compatible import OpenAICompatibleAdapter
