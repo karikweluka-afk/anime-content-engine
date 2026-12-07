@@ -36,14 +36,14 @@ def test_music_compilation_creates_reviewable_release(tmp_path, monkeypatch):
                 (str(uuid.uuid4()), content_id, str(video_path), 180, "rendered", "{}", "now", "now"),
             )
 
-    def fake_compile(self, output_path, videos):
+    def fake_compile(self, output_path, videos, *, target_seconds=None):
         Path(output_path).write_bytes(b"compiled-video")
         with connect() as conn:
             conn.execute(
                 """INSERT INTO compilations
                    (id,title,output_path,duration_seconds,status,metadata_json,created_at,updated_at)
                    VALUES(?,?,?,?,?,?,?,?)""",
-                ("comp-1", "Test Mix", str(output_path), 360, "rendered", "{}", "now", "now"),
+                ("comp-1", "Test Mix", str(output_path), target_seconds or 360, "rendered", "{}", "now", "now"),
             )
         return str(output_path)
 
