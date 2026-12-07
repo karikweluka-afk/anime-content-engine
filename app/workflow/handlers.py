@@ -405,8 +405,8 @@ class Workflow:
         title = f"{GENRES[genre]['label']} Anime Music Mix — {month}"
         description = (
             f"A {target_seconds // 60}-minute {GENRES[genre]['label'].lower()} mix featuring "
-            "the highest-viewed eligible original music releases in this genre from the channel's "
-            "recent 90-day performance window. Track selection is ranked by YouTube views. "
+            "the highest-viewed eligible original music releases in this genre using lifetime public "
+            "YouTube view counts. Track selection is ranked by view count. "
             "All tracks remain subject to rights and publication review."
         )
         result = await self.compile_music({
