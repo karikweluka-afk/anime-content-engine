@@ -87,3 +87,19 @@ providers:
       api_key_env: ACESTEP_API_KEY
       pool_priority: 10
     capacity: {}
+
+  # Optional hosted image generation. Keep blocked from monetized publishing
+  # until the selected model/provider license has been reviewed.
+  - id: pollinations-image
+    kind: image
+    adapter: http_image
+    capabilities: [image_generation]
+    license_status: requires_review
+    enabled: true
+    metadata:
+      api_key_env: POLLINATIONS_API_KEY
+      base_url: https://gen.pollinations.ai
+      path: /v1/images/generations
+      model: black-forest-labs/flux.1-schnell
+      pool_priority: 30
+    capacity: {}
