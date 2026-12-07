@@ -53,3 +53,15 @@ def test_taxonomy_is_broad_and_aliases_normalize():
 def test_unknown_genre_is_rejected():
     with pytest.raises(ValueError, match="Unsupported music genre"):
         normalize_genre("ambient-space-opera")
+
+
+def test_track_can_belong_to_multiple_categories():
+    from app.content.music_genres import classify_profile_genres
+    assert classify_profile_genres(
+        musical_direction="sad dark phonk with distorted bass"
+    ) == ["phonk", "sad", "dark"]
+
+
+def test_multiple_explicit_genre_tags_are_preserved():
+    from app.content.music_genres import classify_profile_genres
+    assert classify_profile_genres(tags=["genre:sad", "genre:phonk"]) == ["sad", "phonk"]
