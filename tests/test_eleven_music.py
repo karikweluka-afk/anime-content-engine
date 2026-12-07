@@ -18,6 +18,7 @@ class FakeHTTP:
 
 
 def test_eleven_music_builds_vocal_composition_plan(tmp_path, monkeypatch):
+    monkeypatch.setenv("UNUSED_TEST_KEY", "test-key")
     adapter = ElevenMusicAdapter("eleven-music", api_key_env="UNUSED_TEST_KEY")
     fake = FakeHTTP()
     monkeypatch.setattr(adapter, "http", fake)
