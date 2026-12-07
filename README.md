@@ -214,6 +214,7 @@ Human review example:
   "rights_status": "original",
   "rights_evidence": "Describe why this release is original or identify the actual license/permission.",
   "audience_classification": "not_made_for_kids",
+  "privacy_status": "private",
   "ai_disclosure_required": false,
   "ai_disclosed": false
 }
