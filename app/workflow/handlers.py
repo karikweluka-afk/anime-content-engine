@@ -1,4 +1,5 @@
 """Durable stage handlers for the autonomous release-to-publish pipeline."""
+import uuid
 import json
 import os
 from app.database.database import connect
@@ -148,7 +149,9 @@ class Workflow:
 
 
     async def plan_music(self, job):
-        limit=int(job.get("payload", {}).get("limit", 5))
+        payload = job.get("payload", {})
+        limit = int(payload.get("limit", 5))
+        force = bool(payload.get("force", False))
         created=[]
         with connect() as conn:
             profiles=conn.execute("SELECT * FROM character_profiles ORDER BY updated_at DESC LIMIT ?", (limit,)).fetchall()
@@ -156,6 +159,8 @@ class Workflow:
         q=JobQueue()
         for p in profiles:
             cid=_safe_music_id(p['anime'], p['character'])
+            if force:
+                cid = f"{cid}-{uuid.uuid4().hex[:8]}"
             with connect() as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 exists=conn.execute("SELECT id FROM content_items WHERE id=?",(cid,)).fetchone()
