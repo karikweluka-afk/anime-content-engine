@@ -9,6 +9,7 @@ from app.research.adapters.official_page import OfficialReleasePageAdapter
 from app.research.adapters.rss import RSSReleaseAdapter
 from app.research.adapters.viz_catalog import VizCatalogAdapter
 from app.research.adapters.manga_plus import MangaPlusTitleAdapter
+from app.research.adapters.anilist import AniListAdapter
 from app.analytics.youtube import YouTubeAnalyticsClient
 from app.analytics.store import AnalyticsStore
 
@@ -29,6 +30,15 @@ def build_monitor(config_path='config/releases.yaml'):
         elif adapter == 'manga_plus':
             common = dict(name=item['name'], medium=item['medium'], series_id=item['series_id'], series_title=item['series_title'])
             monitor.add(MangaPlusTitleAdapter(url=item['url'], **common, emit_initial=bool(item.get('emit_initial', False)), required_official_sources=int(item.get('required_official_sources', 1))))
+        elif adapter == 'anilist':
+            monitor.add(AniListAdapter(
+                media_id=int(item['media_id']),
+                medium=item['medium'],
+                series_id=item.get('series_id'),
+                series_title=item.get('series_title'),
+                endpoint=item.get('endpoint', 'https://graphql.anilist.co'),
+                max_catchup=int(item.get('max_catchup', 10)),
+            ))
     return monitor
 
 

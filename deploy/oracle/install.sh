@@ -11,6 +11,19 @@ fi
 
 cd "$APP_DIR"
 
+if [[ ! -f .env.example ]]; then
+  echo "Missing .env.example in $APP_DIR" >&2
+  exit 1
+fi
+
+if [[ "$(id -un)" != "$APP_USER" ]]; then
+  echo "Run as $APP_USER; do not invoke this script through sudo." >&2
+  exit 1
+fi
+
+chmod 600 .env
+python scripts/validate_config.py
+
 if [[ ! -f .env ]]; then
   cp .env.example .env
   chmod 600 .env
