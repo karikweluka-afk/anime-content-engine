@@ -28,5 +28,5 @@ def build_adapter(provider):
     if adapter == "http_music":
         return HTTPMusicAdapter(pid, meta["base_url"], meta.get("api_key_env"), meta.get("generate_path", "/generate"), meta.get("poll_path", "/result"))
     if adapter == "http_image":
-        return HTTPImageAdapter(pid, meta["base_url"], meta.get("path", "/generate"), meta.get("api_key_env"))
+        return HTTPImageAdapter(pid, meta["base_url"], meta.get("path", "/generate"), meta.get("api_key_env"), default_model=meta.get("model"))
     raise ValueError(f"Unknown provider adapter: {adapter}")
