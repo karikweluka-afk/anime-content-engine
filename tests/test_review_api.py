@@ -160,3 +160,96 @@ def test_compilation_cannot_be_approved_before_source_tracks(client, tmp_path):
     second = client.post("/review/mix-review", json=payload, headers=headers())
     assert second.status_code == 200
     assert second.json()["decision"] == "approved"
+
+
+
+def test_ambiguous_publication_can_be_reconciled_as_uploaded(client):
+    with connect() as conn:
+        conn.execute(
+            """INSERT INTO publications
+               (id,content_item_id,platform,status,created_at,metadata_json)
+               VALUES(?,?,?,?,?,?)""",
+            ("publication-unknown", "review-1", "youtube", "publishing", "now",
+             json.dumps({"outcome_unknown": True})),
+        )
+
+    pending = client.get("/review/publications/stuck", headers=headers())
+    assert pending.status_code == 200
+    assert pending.json()["publications"][0]["content_id"] == "review-1"
+
+    response = client.post(
+        "/review/publications/review-1/reconcile",
+        headers=headers(),
+        json={
+            "decision": "uploaded",
+            "reviewer": "channel-owner",
+            "evidence": "Verified this video in YouTube Studio.",
+            "video_id": "verified-video-id",
+        },
+    )
+    assert response.status_code == 200
+    with connect() as conn:
+        publication = conn.execute(
+            "SELECT status,external_id FROM publications WHERE id='publication-unknown'"
+        ).fetchone()
+        item = conn.execute(
+            "SELECT status,metadata_json FROM content_items WHERE id='review-1'"
+        ).fetchone()
+    assert publication["status"] == "published"
+    assert publication["external_id"] == "verified-video-id"
+    assert item["status"] == "published"
+    assert json.loads(item["metadata_json"])["youtube_video_id"] == "verified-video-id"
+
+
+def test_ambiguous_publication_can_be_retried_only_after_approval(client, tmp_path):
+    video_path = tmp_path / "video.mp4"
+    video_path.write_bytes(b"rendered-video")
+    with connect() as conn:
+        item = conn.execute(
+            "SELECT metadata_json FROM content_items WHERE id='review-1'"
+        ).fetchone()
+        metadata = json.loads(item["metadata_json"])
+        metadata.update({
+            "human_review_required": False,
+            "copyright_status": "original",
+            "copyright_scan_status": "not_needed_original",
+            "third_party_content": False,
+            "third_party_rights_cleared": True,
+            "policy_status": "pass",
+            "audience_classification": "not_made_for_kids",
+            "video_path": str(video_path),
+        })
+        conn.execute(
+            "UPDATE content_items SET metadata_json=? WHERE id='review-1'",
+            (json.dumps(metadata),),
+        )
+        conn.execute(
+            """INSERT INTO publications
+               (id,content_item_id,platform,status,created_at,metadata_json)
+               VALUES(?,?,?,?,?,?)""",
+            ("publication-unknown", "review-1", "youtube", "publishing", "now",
+             json.dumps({"outcome_unknown": True})),
+        )
+
+    response = client.post(
+        "/review/publications/review-1/reconcile",
+        headers=headers(),
+        json={
+            "decision": "not_uploaded",
+            "reviewer": "channel-owner",
+            "evidence": "Verified no video was created in YouTube Studio.",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "retry_queued"
+    with connect() as conn:
+        publication = conn.execute(
+            "SELECT status FROM publications WHERE id='publication-unknown'"
+        ).fetchone()
+        job = conn.execute(
+            "SELECT type,status FROM jobs WHERE id=?",
+            (response.json()["job_id"],),
+        ).fetchone()
+    assert publication["status"] == "failed"
+    assert job["type"] == "publish_youtube"
+    assert job["status"] == "pending"
