@@ -16,5 +16,5 @@ class ProductionOrchestrator:
     async def synthesize_script(self,content_id,narration,voice="default",duration_seconds=None):
         output=self._safe_content_dir(content_id)/"narration.wav"
         provider_id,result=await self.router.execute("speech_synthesis",{"text":narration,"voice":voice,"output_path":str(output),"content_id":str(content_id),"duration_seconds":max(0.1, float(duration_seconds if duration_seconds is not None else len(str(narration).split())/2.5))},commercial_only=True)
-        asset_id=self.assets.register("audio",output,license_status="commercial_ok",metadata={"provider_id":provider_id,"content_id":str(content_id),"rights_cleared":True,"rights_basis":"provider_commercial_license_verified","third_party_content":False,"ai_generated":True,"ai_realistic":False})
+        asset_id=self.assets.register("audio",output,license_status="commercial_ok",metadata={"provider_id":provider_id,"content_id":str(content_id),"rights_cleared":True,"rights_basis":"provider_commercial_license_verified","third_party_content":False,"ai_generated":provider_id != "espeak-local","generation_method":"offline_formant_tts" if provider_id == "espeak-local" else "hosted_neural_tts","synthetic_voice":True,"ai_realistic":False})
         return {"asset_id":asset_id,"provider_id":provider_id,"path":str(output),"captions":make_caption_segments(narration)}
