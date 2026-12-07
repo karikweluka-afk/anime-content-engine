@@ -92,8 +92,14 @@ class Workflow:
             meta["script_revision"] = result.get("revision")
             conn.execute("UPDATE content_items SET status='scripted',metadata_json=?,updated_at=datetime('now') WHERE id=?", (json.dumps(meta, sort_keys=True), content_id))
         from app.queue.queue import JobQueue
-        JobQueue().enqueue("produce_short", {"content_id": content_id, "draft_id": result["draft_id"]}, priority=70, draft_id = result["draft_id"]
-        JobQueue().enqueue("produce_short", {"content_id": content_id, "draft_id": draft_id}, priority=70, idempotency_key=f"short:{content_id}:{draft_id}", compute_class="heavy"), compute_class="heavy")
+        draft_id = result["draft_id"]
+        JobQueue().enqueue(
+            "produce_short",
+            {"content_id": content_id, "draft_id": draft_id},
+            priority=70,
+            idempotency_key=f"short:{content_id}:{draft_id}",
+            compute_class="heavy",
+        )
 
     async def produce_short(self, job):
         content_id = job["payload"]["content_id"]
