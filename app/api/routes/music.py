@@ -91,10 +91,12 @@ async def list_music_releases(limit: int = Query(default=50, ge=1, le=200), _aut
         rows = conn.execute(
             """SELECT c.id, c.title, c.status, c.metadata_json, c.created_at, c.updated_at,
                       v.video_path, v.duration_seconds, v.status AS video_status,
-                      s.audio_asset_id, s.provider_id
+                      s.audio_asset_id, s.provider_id,
+                      p.external_id AS youtube_video_id, p.status AS publication_status
                FROM content_items c
                LEFT JOIN longform_videos v ON v.content_id=c.id
                LEFT JOIN songs s ON s.content_id=c.id
+               LEFT JOIN publications p ON p.content_item_id=c.id AND p.platform='youtube'
                WHERE c.type='music_longform'
                ORDER BY c.created_at DESC LIMIT ?""",
             (limit,),
@@ -131,9 +133,12 @@ async def compile_music(request: MusicCompilationRequest, _auth=Depends(require_
 async def list_compilations(limit: int = Query(default=50, ge=1, le=200), _auth=Depends(require_api_key)):
     with connect() as conn:
         rows = conn.execute(
-            """SELECT id,title,status,metadata_json,created_at,updated_at
-               FROM content_items WHERE type='music_compilation'
-               ORDER BY created_at DESC LIMIT ?""",
+            """SELECT c.id,c.title,c.status,c.metadata_json,c.created_at,c.updated_at,
+                      p.external_id AS youtube_video_id,p.status AS publication_status
+               FROM content_items c
+               LEFT JOIN publications p ON p.content_item_id=c.id AND p.platform='youtube'
+               WHERE c.type='music_compilation'
+               ORDER BY c.created_at DESC LIMIT ?""",
             (limit,),
         ).fetchall()
     compilations = []
