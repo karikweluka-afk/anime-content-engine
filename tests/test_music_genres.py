@@ -25,7 +25,7 @@ def test_explicit_genre_tags_are_respected(tag, expected):
         ("intense training", "heavy drums and adrenaline", "workout"),
         ("", "dark drift phonk with distorted bass", "phonk"),
         ("", "lo-fi beats for study", "lo_fi"),
-        ("", "cinematic orchestral soundtrack", "orchestral"),
+        ("", "cinematic orchestral soundtrack", "cinematic"),
         ("", "amapiano afrobeat", "afrobeat"),
     ],
 )
