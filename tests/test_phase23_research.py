@@ -121,3 +121,17 @@ def test_source_fetcher_rejects_embedded_url_credentials():
         assert "embedded credentials" in str(exc)
     else:
         raise AssertionError("credentialed source URL was not blocked")
+
+
+def test_source_fetcher_blocks_shared_address_space_ip():
+    fetcher = SourceFetcher(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, text="must not fetch", request=request)
+        )
+    )
+    try:
+        asyncio.run(fetcher.fetch("http://100.64.0.1/internal"))
+    except ValueError as exc:
+        assert "private/local" in str(exc)
+    else:
+        raise AssertionError("shared address space IP was not blocked")

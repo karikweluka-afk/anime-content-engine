@@ -67,7 +67,7 @@ def _is_literal_private(host: str) -> bool:
         ip = ipaddress.ip_address(host)
     except ValueError:
         return False
-    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast
+    return not ip.is_global
 
 def _is_public_host(host: str) -> bool:
     host = (host or "").lower().rstrip(".")
