@@ -334,6 +334,25 @@ class Workflow:
             raise exc
 
         content_ids = json.loads(playlist["content_ids_json"] or "[]")
+        # Validate the complete playlist before creating the remote resource. A
+        # release removed/unpublished after the API request must not leave an
+        # empty or incomplete playlist on the channel.
+        for content_id in content_ids:
+            with connect() as conn:
+                published_item = conn.execute(
+                    """SELECT external_id,status FROM publications
+                       WHERE content_item_id=? AND platform='youtube'""",
+                    (content_id,),
+                ).fetchone()
+            if not published_item or published_item["status"] != "published" or not published_item["external_id"]:
+                with connect() as conn:
+                    conn.execute(
+                        "UPDATE youtube_playlists SET status='failed',error=?,updated_at=datetime('now') WHERE id=?",
+                        (f"Content item {content_id} is no longer published on YouTube", playlist_id),
+                    )
+                exc = RuntimeError(f"Content item {content_id} is not published on YouTube")
+                exc.retryable = False
+                raise exc
         youtube_playlist_id = playlist["youtube_playlist_id"]
         if not youtube_playlist_id:
             with connect() as conn:
@@ -358,7 +377,11 @@ class Workflow:
                     status = "creation_unknown"
                     exc.retryable = False
                 elif getattr(exc, "retryable", True):
-                    status = "retrying"
+                    attempts = int(job.get("attempts", 1))
+                    max_attempts = int(job.get("max_attempts", 3))
+                    status = "retrying" if attempts < max_attempts else "failed"
+                    if attempts >= max_attempts:
+                        exc.retryable = False
                 else:
                     status = "failed"
                 with connect() as conn:
