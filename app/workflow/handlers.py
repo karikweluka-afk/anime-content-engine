@@ -19,7 +19,7 @@ from app.content.music_pipeline import MusicPipeline
 from app.production.longform import LongformEngine, CompilationEngine
 from app.publishing.gate import PublishGate
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 def _safe_music_id(anime, character):
@@ -200,8 +200,7 @@ class Workflow:
                          "policy_status":"pass","audience_classification":"not_made_for_kids","spam_risk":False,"deceptive_risk":False,"human_review_required":True,
                          "ai_disclosure_required":False})
             conn.execute("UPDATE content_items SET status='ready_to_publish',metadata_json=?,updated_at=datetime('now') WHERE id=?",(json.dumps(meta,sort_keys=True),cid))
-        from app.queue.queue import JobQueue
-        JobQueue().enqueue("publish_youtube", {"content_id":cid,"video_path":video["video_path"]}, priority=60, idempotency_key=f"publish:youtube:{cid}", compute_class="light")
+        # Rights review must approve the release before a publish job exists.
         return {"content_id":cid,"video_path":video["video_path"],"duration_seconds":video["duration_seconds"]}
 
     async def compile_music(self, job):
