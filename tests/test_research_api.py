@@ -1,6 +1,17 @@
 import json
 
+import pytest
+from fastapi.testclient import TestClient
+
 from app.database.database import connect
+from app.main import app
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.setenv('ACE_API_KEY', 'test-key')
+    with TestClient(app) as test_client:
+        yield test_client
 
 
 def auth():
