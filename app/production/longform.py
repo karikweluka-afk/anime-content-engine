@@ -116,7 +116,7 @@ class CompilationEngine:
                 index += 1
                 if index > 500:
                     raise ValueError("Unable to construct a bounded mix from the supplied releases")
-        concat.write_text(''.join("file '" + str(p).replace("'", "'\\''") + "'\\n" for p in playlist), encoding='utf-8')
+        concat.write_text(''.join("file '" + str(p).replace("'", "'\\''") + "'\n" for p in playlist), encoding='utf-8')
         try:
             if target_seconds is None:
                 cmd = ['ffmpeg','-y','-f','concat','-safe','0','-i',str(concat),'-c','copy',str(output)]
@@ -169,7 +169,7 @@ class CompilationEngine:
         concat = output.parent / (output.stem + ".audio-concat.txt")
         def quote(path):
             return str(path).replace("'", "'\\''")
-        concat.write_text("".join(f"file '{quote(p)}'\\n" for p in playlist), encoding="utf-8")
+        concat.write_text("".join(f"file '{quote(p)}'\n" for p in playlist), encoding="utf-8")
         try:
             subprocess.run(
                 ['ffmpeg','-y','-v','error','-f','concat','-safe','0','-i',str(concat),
