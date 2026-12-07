@@ -332,11 +332,97 @@ class Workflow:
         # Rights review must approve the release before a publish job exists.
         return {"content_id":cid,"video_path":video["video_path"],"duration_seconds":video["duration_seconds"]}
 
+    async def compile_monthly_music_mix(self, job):
+        """Create one monthly compilation per genre from the most-viewed published tracks."""
+        from app.content.music_genres import GENRES, normalize_genre
+        payload = job.get("payload", {})
+        genre = normalize_genre(payload.get("genre"))
+        target_seconds = int(payload.get("target_seconds") or os.getenv("MUSIC_MIX_TARGET_SECONDS", "1800"))
+        if not 1800 <= target_seconds <= 3600:
+            raise ValueError("MUSIC_MIX_TARGET_SECONDS must be between 1800 and 3600")
+        channel_id = payload.get("channel_id") or os.getenv("YOUTUBE_CHANNEL_ID")
+        if not channel_id:
+            raise RuntimeError("YOUTUBE_CHANNEL_ID is required to rank monthly music mixes by views")
+        month = str(payload.get("month") or datetime.now(timezone.utc).strftime("%Y-%m"))
+        if not re.fullmatch(r"\\d{4}-\\d{2}", month):
+            raise ValueError("month must use YYYY-MM format")
+
+        with connect() as conn:
+            rows = conn.execute(
+                """SELECT c.id,c.title,c.metadata_json,v.video_path,v.duration_seconds,
+                          SUM(COALESCE(CAST(json_extract(a.metrics_json,'$.views') AS REAL),0)) AS period_views
+                   FROM content_items c
+                   JOIN publications p ON p.content_item_id=c.id AND p.platform='youtube'
+                        AND p.status='published' AND p.external_id IS NOT NULL
+                   JOIN longform_videos v ON v.content_id=c.id AND v.status='rendered'
+                   JOIN youtube_analytics_daily a ON a.video_id=p.external_id AND a.channel_id=?
+                        AND date(a.day)>=date('now','-90 days')
+                   WHERE c.type='music_longform' AND c.status IN ('ready_to_publish','published')
+                   GROUP BY c.id,c.title,c.metadata_json,v.video_path,v.duration_seconds
+                   HAVING period_views>0
+                   ORDER BY period_views DESC,c.created_at DESC""",
+                (channel_id,),
+            ).fetchall()
+
+        eligible = []
+        for row in rows:
+            meta = json.loads(row["metadata_json"] or "{}")
+            music = meta.get("music") or {}
+            row_genre = meta.get("genre") or music.get("genre")
+            if row_genre == genre and Path(row["video_path"]).is_file():
+                eligible.append({**dict(row), "period_views": float(row["period_views"] or 0)})
+        eligible.sort(key=lambda item: (-item["period_views"], item["id"]))
+        selected = []
+        duration_total = 0.0
+        for item in eligible[:50]:
+            selected.append(item)
+            duration_total += float(item["duration_seconds"] or 0)
+            if duration_total >= target_seconds:
+                break
+
+        if len(selected) < 2 or duration_total < target_seconds:
+            return {
+                "status": "skipped_insufficient_catalog",
+                "genre": genre,
+                "month": month,
+                "eligible_tracks": len(eligible),
+                "selected_tracks": len(selected),
+                "available_seconds": round(duration_total, 2),
+                "required_seconds": target_seconds,
+                "reason": "Not enough distinct, published, view-ranked tracks in this genre to fill the requested mix",
+            }
+
+        ids = [item["id"] for item in selected]
+        title = f"{GENRES[genre]['label']} Anime Music Mix — {month}"
+        description = (
+            f"A {target_seconds // 60}-minute {GENRES[genre]['label'].lower()} mix featuring "
+            "the highest-viewed eligible original music releases in this genre from the channel's "
+            "recent 90-day performance window. Track selection is ranked by YouTube views. "
+            "All tracks remain subject to rights and publication review."
+        )
+        result = await self.compile_music({
+            "payload": {
+                "content_ids": ids,
+                "title": title,
+                "description": description,
+                "genre": genre,
+                "mix_month": month,
+                "selected_view_counts": {item["id"]: item["period_views"] for item in selected},
+                "target_seconds": target_seconds,
+            }
+        })
+        return {**result, "status": result.get("status", "created"), "genre": genre,
+                "month": month, "selected_tracks": len(ids),
+                "selection": [{"content_id": x["id"], "views": x["period_views"]} for x in selected]}
+
     async def compile_music(self, job):
         payload = job.get("payload", {})
         content_ids = list(dict.fromkeys(str(x) for x in payload.get("content_ids", [])))
         title = str(payload.get("title") or "Anime music compilation").strip()
         description = str(payload.get("description") or "")
+        genre = payload.get("genre")
+        mix_month = payload.get("mix_month")
+        selected_view_counts = payload.get("selected_view_counts") or {}
         if len(content_ids) < 2 or len(content_ids) > 50:
             raise ValueError("A compilation requires between 2 and 50 unique music releases")
         if not title or len(title) > 100 or len(description) > 5000:
@@ -376,7 +462,7 @@ class Workflow:
                 "SELECT id FROM compilations WHERE output_path=?",
                 (str(output_path),),
             ).fetchone()
-        mix_target_seconds = int(os.getenv("MUSIC_MIX_TARGET_SECONDS", "1800"))
+        mix_target_seconds = int(payload.get("target_seconds") or os.getenv("MUSIC_MIX_TARGET_SECONDS", "1800"))
         if not 1800 <= mix_target_seconds <= 3600:
             raise ValueError("MUSIC_MIX_TARGET_SECONDS must be between 1800 and 3600")
         if not existing_compilation or not output_path.is_file():
@@ -395,6 +481,9 @@ class Workflow:
                 "video_path": str(output_path),
                 "compilation_id": compilation["id"] if compilation else None,
                 "source_content_ids": content_ids,
+                "genre": genre,
+                "mix_month": mix_month,
+                "selected_view_counts": selected_view_counts,
                 "copyright_status": "unverified",
                 "copyright_scan_status": "requires_review",
                 "third_party_content": True,
