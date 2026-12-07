@@ -33,7 +33,20 @@ class LongformEngine:
         out=self._dir(content_id)/'thumbnail.png'
         pid,res=await self.router.execute('image_generation', {'prompt':prompt,'output_path':str(out),'content_id':content_id,'width':1920,'height':1080,'_resource_units':1}, commercial_only=True)
         if not out.exists() or out.stat().st_size < 100: raise RuntimeError('Image provider returned invalid thumbnail')
-        aid=self.assets.register('thumbnail',out,license_status='commercial_ok',metadata={'provider_id':pid,'content_id':content_id,'rights_cleared':True,'rights_basis':'provider_commercial_license_verified','third_party_content':False,'third_party_rights_cleared':True,'ai_generated':pid != 'procedural-art','generation_method':'procedural' if pid == 'procedural-art' else 'hosted_image_model','ai_realistic':False})
+        local_original = pid == 'procedural-art'
+        aid=self.assets.register(
+            'thumbnail', out, license_status='commercial_ok',
+            metadata={
+                'provider_id': pid, 'content_id': content_id,
+                'rights_cleared': local_original,
+                'rights_basis': 'original_local_procedural_art' if local_original else 'provider_license_review_required',
+                'third_party_content': not local_original,
+                'third_party_rights_cleared': local_original,
+                'ai_generated': not local_original,
+                'generation_method': 'procedural' if local_original else 'hosted_image_model',
+                'ai_realistic': False,
+            },
+        )
         return {'path':str(out),'asset_id':aid,'provider_id':pid}
 
     def render_visualizer(self, content_id, audio_path, *, image_path, title='', output_name='longform.mp4'):
@@ -41,6 +54,12 @@ class LongformEngine:
         if safe_name.name != str(output_name) or safe_name.name in {'','.','..'} or any(x in str(output_name) for x in '/\\'):
             raise ValueError('Invalid output_name')
         out=self._dir(content_id)/safe_name
+        image_path = Path(image_path)
+        audio_path = Path(audio_path)
+        if not image_path.is_file() or image_path.stat().st_size < 100:
+            raise ValueError("A valid single artwork image is required for the visualizer")
+        if not audio_path.is_file() or audio_path.stat().st_size < 1024:
+            raise ValueError("A valid song audio file is required for the visualizer")
         # One artwork image remains on screen for the complete song. The
         # waveform is rendered from the actual audio stream and moves in sync.
         filter_graph = (
