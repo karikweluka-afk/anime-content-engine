@@ -300,7 +300,7 @@ class Workflow:
         from app.content.music_genres import classify_profile_genre
         music_genre = classify_profile_genre(
             profile.tags, profile.emotional_state, profile.personality, profile.story,
-            profile.musical_direction,
+            profile.musical_direction, profile.aesthetic,
         )
         music_providers = []
         registry = getattr(self.router, "registry", None)
