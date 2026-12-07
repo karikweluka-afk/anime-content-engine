@@ -46,7 +46,7 @@ def validate_script(narration: str, target_seconds=50, *, claims=None, source_id
         if not isinstance(claims, list) or not claims:
             issues.append("no claim-level evidence map")
             claims = []
-        sentences = [part.strip() for part in re.split(r"(?<=[.!?])\\s+", narration.strip()) if part.strip()]
+        sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", narration.strip()) if part.strip()]
         normalize = lambda value: re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).strip()
         claim_texts = [normalize(claim.get("text", "")) for claim in claims if isinstance(claim, dict)]
         sentence_texts = [normalize(sentence) for sentence in sentences]
