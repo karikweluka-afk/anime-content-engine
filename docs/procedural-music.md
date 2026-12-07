@@ -47,16 +47,15 @@ The default procedural artwork provider is a no-quota abstract editorial fallbac
 
 ## Monthly genre mixes
 
-The worker registers one calendar-month schedule per configured genre when `YOUTUBE_CHANNEL_ID` and a usable YouTube OAuth connection are present. This works even if new music generation is paused (`MUSIC_ENABLED=0`), because mixes are assembled from already-published tracks. The default genres are:
+The worker registers one calendar-month schedule per configured genre when `YOUTUBE_CHANNEL_ID` and a usable YouTube OAuth connection are present. This works even if new music generation is paused (`MUSIC_ENABLED=0`), because mixes are assembled from already-published tracks. The built-in taxonomy is intentionally broader than the initial four categories. It covers moods, listening purposes and musical styles:
 
-- `sad` — Sad Music
-- `party` — Party Music
-- `motivation` — Motivation Music
-- `workout` — Workout Music
+- **Moods:** sad, heartbreak, chill, romantic, nostalgic, dark, horror
+- **Listening purposes:** party, motivation, workout, focus, sleep
+- **Styles:** lo-fi, ambient, phonk, trap, hip-hop, rap, rock, metal, orchestral, cinematic, electronic, jazz, Afrobeat, reggae, pop, acoustic, plus other/unclassified
 
-The default target is 30 minutes. Set `MUSIC_MIX_TARGET_SECONDS` to any value from 1800 through 3600 for 30–60 minutes. `MUSIC_MIX_GENRES` can restrict the scheduled genre list.
+Use `MUSIC_MIX_GENRES` to schedule any comma-separated subset. The default configuration schedules the full taxonomy. Character profiles can set an explicit primary category through a `genre:<category>` tag (for example, `genre:phonk`, `genre:lo-fi`, or `genre:afrobeat`). Common aliases such as `hip-hop` and `lofi` are normalized automatically. Without an explicit tag, Python classifies the profile from its tags, musical direction, emotional state, aesthetic, personality and story using deterministic weighted keyword matching. It does not spend an LLM call on genre classification. Profiles with no clear signal are placed in `other`, rather than incorrectly defaulting to motivation.
 
-Each monthly job retrieves public lifetime view counts from the YouTube Data API for the channel's published music videos (queried in batches of 50 so other channel uploads do not crowd out music). It ranks tracks by lifetime view count within the requested genre, then selects the highest-viewed distinct tracks until their combined runtime reaches the target. It does not pad a genre mix with other genres or repeat tracks. If fewer than two tracks exist, or the selected genre's distinct published tracks do not provide enough runtime, the job records a skipped result rather than publishing a misleading mix.
+Each monthly job retrieves public lifetime view counts from the YouTube Data API for the channel's published music videos (queried in batches of 50 so other channel uploads do not crowd out music). It ranks tracks by lifetime public view count within the requested genre, then selects the highest-viewed distinct tracks until their combined runtime reaches the target. Valid zero-view tracks remain eligible when YouTube returns their statistics; videos missing from the statistics response are excluded. It does not pad a genre mix with other genres or repeat tracks. If fewer than two tracks exist, or the selected genre's distinct published tracks do not provide enough runtime, the job records a skipped result rather than publishing a misleading mix.
 
 Set an explicit genre on a character profile using its `tags` field, for example `["genre:sad"]`, `["genre:party"]`, `["genre:motivation"]`, or `["genre:workout"]`. When no explicit genre tag is supplied, a deterministic keyword classifier uses the character's emotional state, personality, story and musical direction. Review automatically classified profiles before production if genre accuracy matters.
 
