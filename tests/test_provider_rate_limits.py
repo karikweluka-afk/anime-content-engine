@@ -63,3 +63,46 @@ def test_openai_compatible_adapter_persists_quota_headers(monkeypatch):
     assert result.metadata["remaining_requests"] == "0"
     assert result.metadata["limit_requests"] == "1000"
     assert result.reset_at is not None
+
+
+def test_provider_registry_recovers_after_transient_cooldown(tmp_path, monkeypatch):
+    import app.database.database as database
+    from app.database.database import initialize
+    from app.providers.registry import ProviderRegistry
+
+    monkeypatch.setattr(database, "DEFAULT_DB", tmp_path / "provider-cooldown.db")
+    initialize()
+    registry = ProviderRegistry()
+    registry.register("transient", "llm", "mock", ["text_generation"], "commercial_ok")
+    expired = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat()
+    registry.set_capacity("transient", remaining=5, health="degraded", cooldown_until=expired)
+
+    available = registry.available("text_generation")
+    assert [row["id"] for row in available] == ["transient"]
+    assert available[0]["health"] == "healthy"
+
+
+def test_provider_registry_restores_quota_at_reset_without_reenabling_disabled_provider(tmp_path, monkeypatch):
+    import app.database.database as database
+    from app.database.database import initialize
+    from app.providers.registry import ProviderRegistry
+
+    monkeypatch.setattr(database, "DEFAULT_DB", tmp_path / "provider-reset.db")
+    initialize()
+    registry = ProviderRegistry()
+    registry.register("limited", "llm", "mock", ["text_generation"], "commercial_ok")
+    expired = (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat()
+    registry.set_capacity(
+        "limited", remaining=0, limit_value=10, reset_at=expired, health="degraded"
+    )
+    available = registry.available("text_generation")
+    assert len(available) == 1
+    assert available[0]["remaining"] == 10
+    assert available[0]["health"] == "healthy"
+
+    registry.register("disabled", "llm", "mock", ["text_generation"], "commercial_ok")
+    registry.set_capacity(
+        "disabled", remaining=0, limit_value=10, reset_at=expired, health="disabled"
+    )
+    assert all(row["id"] != "disabled" for row in registry.available("text_generation"))
+    assert registry.get("disabled")["health"] == "disabled"
