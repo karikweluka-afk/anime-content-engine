@@ -14,9 +14,9 @@ class ElevenMusicAdapter(ProviderAdapter):
     def __init__(self, provider_id, api_key_env="ELEVENLABS_API_KEY", model="music_v2_5", timeout=900):
         self.provider_id = provider_id
         api_key = os.getenv(api_key_env)
-        headers = {"Content-Type": "application/json"}
-        if api_key:
-            headers["xi-api-key"] = api_key
+        if not api_key:
+            raise RuntimeError(f"Missing {api_key_env}")
+        headers = {"Content-Type": "application/json", "xi-api-key": api_key}
         self.http = HTTPProvider("https://api.elevenlabs.io", headers=headers, timeout=timeout)
         self.model = model
 
