@@ -3,7 +3,7 @@ import uuid
 import hashlib
 import json
 import os
-from app.database.database import connect
+from app.database.database import connect, PROJECT_ROOT
 from app.content.planner import ContentPlanner
 from app.content.intelligence import ContentIntelligence
 from app.research.researcher import ResearchEngine
@@ -215,7 +215,7 @@ class Workflow:
 
         digest = hashlib.sha256((title + "|" + "|".join(sorted(content_ids))).encode("utf-8")).hexdigest()[:20]
         compilation_content_id = f"mix-{digest}"
-        output_dir = Path("data/longform/compilations").resolve()
+        output_dir = PROJECT_ROOT / "data" / "longform" / "compilations"
         output_dir.mkdir(parents=True, exist_ok=True)
         output_path = output_dir / f"{compilation_content_id}.mp4"
 
