@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_DIR="${APP_DIR:-/home/ubuntu/anime-content-engine}"
+APP_USER="${APP_USER:-ubuntu}"
+
+if [[ ! -d "$APP_DIR/.git" ]]; then
+  echo "Repository not found at $APP_DIR" >&2
+  exit 1
+fi
+
+cd "$APP_DIR"
+
+if [[ ! -f .env ]]; then
+  cp .env.example .env
+  chmod 600 .env
+  echo "Created .env from .env.example. Set ACE_API_KEY and provider/YouTube credentials, then rerun this installer." >&2
+  exit 1
+fi
+
+if grep -q '^ACE_API_KEY=replace-with-a-long-random-secret$' .env || ! grep -q '^ACE_API_KEY=.' .env; then
+  echo "Set a unique ACE_API_KEY in $APP_DIR/.env before installation." >&2
+  exit 1
+fi
+
+sudo apt-get update
+sudo apt-get install -y python3-venv python3-pip ffmpeg git
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+python scripts/init_db.py
+
+sudo chown -R "$APP_USER:$APP_USER" "$APP_DIR"
+
+sudo tee /etc/systemd/system/anime-engine-api.service >/dev/null <<EOF
+[Unit]
+Description=Anime Content Engine API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=$APP_USER
+WorkingDirectory=$APP_DIR
+EnvironmentFile=$APP_DIR/.env
+ExecStart=$APP_DIR/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8080
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo tee /etc/systemd/system/anime-engine-worker.service >/dev/null <<EOF
+[Unit]
+Description=Anime Content Engine Autonomous Worker
+After=network-online.target anime-engine-api.service
+Wants=network-online.target
+Requires=anime-engine-api.service
+
+[Service]
+Type=simple
+User=$APP_USER
+WorkingDirectory=$APP_DIR
+EnvironmentFile=$APP_DIR/.env
+ExecStart=$APP_DIR/.venv/bin/python scripts/worker.py
+Restart=always
+RestartSec=10
+TimeoutStopSec=60
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now anime-engine-api.service anime-engine-worker.service
+
+echo "Installed. API is bound to 127.0.0.1:8080; use an SSH tunnel for remote administration."
+echo "Check: sudo systemctl status anime-engine-api anime-engine-worker"
