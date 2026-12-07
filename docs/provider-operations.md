@@ -24,6 +24,7 @@ The model license and the inference host's API terms are separate. Apache 2.0 pe
 - Procedural artwork is the no-API-cost image fallback. It is not a substitute for licensed anime artwork.
 - Brave Search is an optional paid search integration and remains disabled unless its key and licensing review are supplied. The research pipeline can fetch configured official source URLs directly.
 - The music pipeline remains disabled by default. There is no currently verified, permanently free commercial vocal-music API configured. Do not enable paid Eleven Music or external GPU/ACE-Step compute without explicit budget approval.
+- Research- or script-blocked items are reconsidered automatically when a text provider becomes available or linked source content changes. They are not retried hourly when neither input changes.
 - The engine blocks publication when source evidence, rights status, commercial asset licensing, or YouTube policy review is insufficient. A model's license does not clear copyrighted anime/manga material.
 
 ## Owner configuration

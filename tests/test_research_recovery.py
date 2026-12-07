@@ -95,3 +95,78 @@ def test_plan_content_does_not_loop_retry_without_changed_inputs(monkeypatch):
             "SELECT COUNT(*) AS n FROM jobs WHERE type='research_release'"
         ).fetchone()["n"]
     assert count == 0
+
+
+def test_plan_content_requeues_script_blocked_items_when_provider_recovers(monkeypatch):
+    import app.workflow.handlers as handlers
+
+    _seed_blocked_item(
+        "script-blocked-1", "script-event-1",
+        {"script_provider_ids": [], "script_source_signature": ["source-1:checksum-new"]},
+    )
+    with connect() as conn:
+        conn.execute("UPDATE content_items SET status='script_blocked' WHERE id='script-blocked-1'")
+
+    class FakePlanner:
+        def plan_recent(self, limit):
+            return []
+
+    class Registry:
+        def available(self, capability, commercial_only=True):
+            return [{"id": "openrouter-gemma4-free"}]
+
+    workflow = Workflow.__new__(Workflow)
+    workflow.router = type("Router", (), {"registry": Registry()})()
+    monkeypatch.setattr(handlers, "ContentPlanner", FakePlanner)
+
+    import asyncio
+    asyncio.run(workflow.plan_content({"payload": {"limit": 20}}))
+    with connect() as conn:
+        jobs = conn.execute(
+            "SELECT type,payload_json FROM jobs WHERE type='research_release'"
+        ).fetchall()
+    assert len(jobs) == 1
+    assert json.loads(jobs[0]["payload_json"])["content_id"] == "script-blocked-1"
+
+
+def test_generate_script_persists_blocked_state_for_later_recovery(monkeypatch):
+    import asyncio
+    import app.workflow.handlers as handlers
+
+    _seed_blocked_item("script-failure", "script-failure-event", {})
+    with connect() as conn:
+        conn.execute("UPDATE content_items SET status='researched' WHERE id='script-failure'")
+
+    class FakePlanner:
+        pass
+
+    class Registry:
+        def available(self, capability, commercial_only=True):
+            return []
+
+    class FailingScriptEngine:
+        def __init__(self, router):
+            pass
+        async def generate(self, item):
+            raise RuntimeError("model output failed evidence QA")
+
+    workflow = Workflow.__new__(Workflow)
+    workflow.router = type("Router", (), {"registry": Registry()})()
+    monkeypatch.setattr(handlers, "ScriptEngine", FailingScriptEngine)
+
+    try:
+        asyncio.run(workflow.generate_script({"payload": {"content_id": "script-failure"}}))
+    except RuntimeError as exc:
+        assert "evidence QA" in str(exc)
+    else:
+        raise AssertionError("script failure was not propagated")
+
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT status,metadata_json FROM content_items WHERE id='script-failure'"
+        ).fetchone()
+    meta = json.loads(row["metadata_json"])
+    assert row["status"] == "script_blocked"
+    assert meta["script_status"] == "blocked"
+    assert meta["script_error"] == "model output failed evidence QA"
+    assert meta["script_provider_ids"] == []
