@@ -8,7 +8,7 @@ class YouTubeAnalyticsClient:
         self.oauth = oauth or YouTubeOAuth()
         self.timeout = timeout
 
-    async def query_video_views(self, channel_id, start_date=None, end_date=None):
+    async def query_video_views(self, channel_id, start_date=None, end_date=None, video_ids=None):
         """Return per-video view totals for a bounded period, sorted highest first."""
         end = end_date or (date.today() - timedelta(days=1))
         start = start_date or (end - timedelta(days=89))
@@ -22,6 +22,10 @@ class YouTubeAnalyticsClient:
             "sort": "-views",
             "maxResults": "200",
         }
+        if video_ids:
+            ids = [str(item) for item in video_ids if item]
+            if ids:
+                params["filters"] = "video==" + ",".join(ids)
         headers = {"Authorization": f"Bearer {token}"}
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             response = await client.get(self.URL, params=params, headers=headers)
