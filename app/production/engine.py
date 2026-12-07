@@ -63,25 +63,48 @@ class ProductionEngine:
         audio = await self.orchestrator.synthesize_script(content_id, narration, voice=voice, duration_seconds=target_seconds)
         manifest.audio_path = audio["path"]
 
-        visual_path = out_dir / "visual.png"
-        provider_id, result = await self.router.execute(
-            "image_generation",
-            {"prompt": visual_prompt or f"Vertical anime-inspired editorial artwork for {content_id}",
-             "output_path": str(visual_path), "content_id": content_id},
-            commercial_only=True,
-        )
-        if not visual_path.exists():
-            raise RuntimeError("image provider returned without creating the requested file")
-        self.assets.register("image", visual_path, license_status="commercial_ok",
-                             metadata={"provider_id": provider_id, "content_id": content_id,"rights_cleared":True,"rights_basis":"provider_commercial_license_verified","third_party_content":False,"ai_generated":provider_id != "procedural-art","generation_method":"procedural" if provider_id == "procedural-art" else "hosted_image_model","ai_realistic":False})
-        manifest.visual_paths = [str(visual_path)]
+        visual_plan = build_visual_plan(narration, target_seconds)
+        if visual_prompt:
+            # Preserve a caller-supplied art direction while still giving each
+            # scene a distinct visual prompt derived from its narration segment.
+            for shot in visual_plan:
+                shot.prompt = f"{visual_prompt}. Scene: {shot.caption}"
+        if not visual_plan:
+            raise RuntimeError("No visual shots could be planned for this short")
+        visual_paths = []
+        for shot in visual_plan:
+            visual_path = out_dir / f"visual-{shot.index:02d}.png"
+            provider_id, _ = await self.router.execute(
+                "image_generation",
+                {"prompt": shot.prompt, "output_path": str(visual_path),
+                 "content_id": content_id, "width": 1080, "height": 1920},
+                commercial_only=True,
+            )
+            if not visual_path.is_file() or visual_path.stat().st_size < 100:
+                raise RuntimeError(f"Image provider returned an invalid scene image: {shot.index}")
+            self.assets.register(
+                "image", visual_path, license_status="commercial_ok",
+                metadata={"provider_id": provider_id, "content_id": content_id,
+                          "shot_index": shot.index, "rights_cleared": provider_id == "procedural-art",
+                          "rights_basis": "provider_license_review_required" if provider_id != "procedural-art" else "original_local_procedural_art",
+                          "third_party_content": provider_id != "procedural-art",
+                          "third_party_rights_cleared": provider_id == "procedural-art",
+                          "ai_generated": provider_id != "procedural-art",
+                          "generation_method": "procedural" if provider_id == "procedural-art" else "hosted_image_model",
+                          "ai_realistic": False},
+            )
+            visual_paths.append(str(visual_path))
+        manifest.visual_paths = visual_paths
         manifest.state = ProductionState.ASSETS_READY.value
         self._save_manifest(manifest)
 
         manifest.state = ProductionState.RENDERING.value
         self._save_manifest(manifest)
         video_path = out_dir / "final.mp4"
-        self.renderer.render(audio=manifest.audio_path, visuals=visual_path, output=video_path)
+        self.renderer.render(
+            audio=manifest.audio_path, visuals=visual_paths, output=video_path,
+            visual_durations=[shot.duration for shot in visual_plan],
+        )
         manifest.video_path = str(video_path)
         manifest.state = ProductionState.RENDERED.value
         self._save_manifest(manifest)
