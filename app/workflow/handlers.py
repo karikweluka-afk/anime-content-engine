@@ -94,13 +94,17 @@ class Workflow:
         with connect() as conn:
             blocked = conn.execute(
                 """SELECT id,source_event_id,metadata_json FROM content_items
-                   WHERE status='research_blocked' ORDER BY updated_at ASC LIMIT ?""",
+                   WHERE status IN ('research_blocked','script_blocked') ORDER BY updated_at ASC LIMIT ?""",
                 (int(job.get("payload", {}).get("limit", 20)),),
             ).fetchall()
         for item in blocked:
             meta = json.loads(item["metadata_json"] or "{}")
-            previous_providers = sorted(meta.get("research_provider_ids") or [])
-            previous_sources = sorted(meta.get("research_source_signature") or [])
+            if item["status"] == "script_blocked":
+                previous_providers = sorted(meta.get("script_provider_ids") or [])
+                previous_sources = sorted(meta.get("script_source_signature") or [])
+            else:
+                previous_providers = sorted(meta.get("research_provider_ids") or [])
+                previous_sources = sorted(meta.get("research_source_signature") or [])
             with connect() as conn:
                 current_sources = _research_source_signature(conn, item["source_event_id"])
                 active_rows = conn.execute(
@@ -170,10 +174,31 @@ class Workflow:
             item = conn.execute("SELECT * FROM content_items WHERE id=?", (content_id,)).fetchone()
         if not item:
             raise KeyError(content_id)
-        result = await ScriptEngine(self.router).generate(dict(item))
+        try:
+            result = await ScriptEngine(self.router).generate(dict(item))
+        except Exception as exc:
+            provider_ids = _available_text_provider_ids(self.router)
+            with connect() as conn:
+                source_signature = _research_source_signature(conn, item["source_event_id"])
+                current = conn.execute("SELECT metadata_json FROM content_items WHERE id=?", (content_id,)).fetchone()
+                meta = json.loads(current["metadata_json"] or "{}") if current else {}
+                meta["script_status"] = "blocked"
+                meta["script_error"] = str(exc)[:1000]
+                meta["script_provider_ids"] = provider_ids
+                meta["script_source_signature"] = source_signature
+                conn.execute(
+                    "UPDATE content_items SET status='script_blocked',metadata_json=?,updated_at=datetime('now') WHERE id=?",
+                    (json.dumps(meta, sort_keys=True), content_id),
+                )
+            raise
         with connect() as conn:
+            source_signature = _research_source_signature(conn, item["source_event_id"])
             current = conn.execute("SELECT metadata_json FROM content_items WHERE id=?", (content_id,)).fetchone()
             meta = json.loads(current["metadata_json"] or "{}") if current else {}
+            meta["script_status"] = "complete"
+            meta["script_error"] = None
+            meta["script_provider_ids"] = _available_text_provider_ids(self.router)
+            meta["script_source_signature"] = source_signature
             meta["script_evidence_complete"] = bool(result.get("evidence_complete"))
             meta["script_angle"] = result.get("angle", "recap")
             meta["script_revision"] = result.get("revision")
