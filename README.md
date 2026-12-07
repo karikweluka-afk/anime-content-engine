@@ -215,3 +215,13 @@ Human review example:
   "ai_disclosed": false
 }
 ```
+
+
+## No-quota media fallbacks
+
+The provider pool now includes two local fallbacks so a missing hosted API key or exhausted external quota does not automatically stop Shorts production:
+
+- `espeak-local` uses the system `espeak-ng` executable to create WAV narration without an API key or generation quota. It is intentionally the lowest-priority voice provider. Its voice is formant-based and noticeably more robotic than neural TTS; configure `ESPEAK_VOICE` and `ESPEAK_SPEED`, or approve a higher-quality hosted TTS provider in `config/providers.yaml`.
+- `procedural-art` uses Pillow to create original abstract manga/editorial backgrounds locally. It has no external quota and avoids depicting named characters, costumes, logos, or recognizable scenes. It is a deterministic visual fallback, not an AI diffusion model.
+
+The Oracle installer installs `espeak-ng`; Pillow is installed from `requirements.txt`. Hosted providers remain higher priority when their commercial-use status is explicitly approved.
