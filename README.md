@@ -170,3 +170,27 @@ Character-inspired releases are generated as original music, but character names
 An OpenAI-compatible Pollinations image adapter is configured at `https://gen.pollinations.ai/v1/images/generations`. Set `POLLINATIONS_API_KEY` to a secret key from the provider. The adapter accepts the OpenAI-style `data[0].b64_json` response as well as direct image bytes or URL responses.
 
 It is deliberately registered as `requires_review`. The provider's current API uses secret keys and model/provider-specific terms; a free allowance or a model being listed in the catalog is not proof of commercial-use rights. Review the selected model's upstream license and account terms before changing its `license_status` to `commercial_ok`. See the [Pollinations API documentation](https://gen.pollinations.ai/docs) and its [Terms of Service](https://github.com/pollinations/pollinations/blob/main/pollinations.ai/public/legal/TERMS_OF_SERVICE.md).
+
+
+## Oracle Cloud unattended deployment
+
+On an Ubuntu Oracle instance, keep the API and autonomous worker as separate systemd services so queue processing and release polling continue when a local laptop is off:
+
+```bash
+cd /home/ubuntu/anime-content-engine
+nano .env
+# Set ACE_API_KEY and any approved provider / YouTube credentials.
+bash deploy/oracle/install.sh
+```
+
+The installer installs FFmpeg, creates the virtual environment, initializes SQLite, and enables `anime-engine-api.service` plus `anime-engine-worker.service`. The API binds to `127.0.0.1:8080` by default; use an SSH tunnel for administration rather than exposing the unauthenticated health/API port directly. The worker defaults to one concurrent job to reduce memory pressure on small Always Free instances.
+
+Check services with:
+
+```bash
+sudo systemctl status anime-engine-api anime-engine-worker
+sudo journalctl -u anime-engine-worker -f
+curl http://127.0.0.1:8080/health
+```
+
+This installer is a deployment artifact only; it does not change a running server until you execute it.
