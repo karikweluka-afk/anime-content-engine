@@ -3,6 +3,7 @@ import uuid
 import hashlib
 import json
 import os
+import time
 from app.database.database import connect, PROJECT_ROOT
 from app.content.planner import ContentPlanner
 from app.content.intelligence import ContentIntelligence
@@ -63,6 +64,9 @@ class Workflow:
         self.analytics_store = analytics_store or AnalyticsStore()
         self.music = MusicPipeline(router)
         self.publish_gate = PublishGate()
+        self._music_view_count_cache_key = None
+        self._music_view_count_cache_at = 0.0
+        self._music_view_count_cache = {}
 
     def register(self, worker):
         worker.register("plan_content", self.plan_content)
@@ -357,16 +361,33 @@ class Workflow:
                    WHERE c.type='music_longform' AND c.status IN ('ready_to_publish','published')""",
             ).fetchall()
         published_video_ids = [str(row["youtube_video_id"]) for row in rows]
-        views_by_video = {}
-        # Query only published music IDs, in batches of 50, so other channel
-        # uploads cannot crowd these tracks out of the YouTube API result limit.
-        for offset in range(0, len(published_video_ids), 50):
-            batch = published_video_ids[offset:offset + 50]
-            stats_rows = await self.analytics_client.query_video_view_counts(batch)
-            views_by_video.update({
-                str(row.get("video")): float(row.get("views") or 0)
-                for row in stats_rows if row.get("video")
-            })
+        # All genre jobs in this worker share the same public-view snapshot.
+        # Without this cache, a 39-category schedule would repeat identical
+        # videos.list requests once per genre and burn API quota unnecessarily.
+        cache_key = tuple(sorted(published_video_ids))
+        cache_ttl = max(60, int(os.getenv("MUSIC_VIEW_COUNT_CACHE_SECONDS", "21600")))
+        now_monotonic = time.monotonic()
+        if (
+            cache_key
+            and cache_key == self._music_view_count_cache_key
+            and now_monotonic - self._music_view_count_cache_at < cache_ttl
+        ):
+            views_by_video = dict(self._music_view_count_cache)
+        else:
+            views_by_video = {}
+            # Query only published music IDs, in batches of 50, so other channel
+            # uploads cannot crowd these tracks out of the YouTube API result limit.
+            for offset in range(0, len(published_video_ids), 50):
+                batch = published_video_ids[offset:offset + 50]
+                stats_rows = await self.analytics_client.query_video_view_counts(batch)
+                views_by_video.update({
+                    str(row.get("video")): float(row.get("views") or 0)
+                    for row in stats_rows if row.get("video")
+                })
+            if cache_key:
+                self._music_view_count_cache_key = cache_key
+                self._music_view_count_cache_at = now_monotonic
+                self._music_view_count_cache = dict(views_by_video)
 
         eligible = []
         for row in rows:
