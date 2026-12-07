@@ -79,7 +79,9 @@ class ResearchEngine:
 
         search_provider_id = None
         search_error = None
-        if self.router.registry.available("web_search", commercial_only=True):
+        registry = getattr(self.router, "registry", None)
+        search_available = registry is None or bool(registry.available("web_search", commercial_only=True))
+        if search_available:
             try:
                 search_provider_id, result = await self.router.execute(
                     "web_search",
