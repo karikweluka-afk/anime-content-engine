@@ -25,6 +25,10 @@ fi
 
 sudo apt-get update
 sudo apt-get install -y python3-venv python3-pip ffmpeg espeak-ng git
+if ! python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'; then
+  echo "Python 3.11 or newer is required. Install a supported Python version and rerun this installer." >&2
+  exit 1
+fi
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip
