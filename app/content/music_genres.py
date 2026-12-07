@@ -36,6 +36,14 @@ GENRES = {
     "reggae": {"label": "Reggae Music", "terms": ("reggae", "dancehall", "dub reggae", "ska")},
     "pop": {"label": "Pop Music", "terms": ("pop", "synth pop", "electropop", "catchy hook", "mainstream")},
     "acoustic": {"label": "Acoustic Music", "terms": ("acoustic", "unplugged", "acoustic guitar", "fingerstyle", "folk")},
+    "r_and_b": {"label": "R&B Music", "terms": ("r&b", "r and b", "rhythm and blues", "neo soul", "contemporary r&b")},
+    "soul": {"label": "Soul Music", "terms": ("soul", "soulful", "motown", "vocal soul")},
+    "drill": {"label": "Drill Music", "terms": ("drill", "uk drill", "ny drill", "jersey drill")},
+    "country": {"label": "Country Music", "terms": ("country", "bluegrass", "americana", "country guitar")},
+    "funk": {"label": "Funk Music", "terms": ("funk", "funky", "groove", "groovy bass")},
+    "disco": {"label": "Disco Music", "terms": ("disco", "nu-disco", "four on the floor")},
+    "reggaeton": {"label": "Reggaeton Music", "terms": ("reggaeton", "dembow", "latin urban")},
+    "classical": {"label": "Classical Music", "terms": ("classical", "piano sonata", "baroque", "concerto", "chamber music")},
     "other": {"label": "Other Anime Music", "terms": ()},
 }
 
@@ -44,7 +52,7 @@ ALIASES = {
     "motivational": "motivation", "workout_music": "workout", "gym": "workout",
     "lofi": "lo_fi", "lo_fi_music": "lo_fi", "hiphop": "hip_hop",
     "hip_hop_music": "hip_hop", "edm": "electronic", "soundtrack": "cinematic",
-    "ost": "cinematic", "afrobeats": "afrobeat", "r_and_b": "other",
+    "ost": "cinematic", "afrobeats": "afrobeat",
 }
 
 
