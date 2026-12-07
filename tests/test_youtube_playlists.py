@@ -207,3 +207,113 @@ async def test_playlist_permission_error_is_not_retryable(monkeypatch):
         await uploader.create_playlist("Mix")
     assert error.value.status_code == 403
     assert error.value.retryable is False
+
+@pytest.mark.asyncio
+async def test_workflow_marks_ambiguous_creation_and_never_creates_twice():
+    import json
+    from datetime import datetime, timezone
+    from app.database.database import connect
+    from app.workflow.handlers import Workflow
+    from app.youtube.uploader import PlaylistMutationOutcomeUnknown
+
+    now = datetime.now(timezone.utc).isoformat()
+    with connect() as conn:
+        conn.execute(
+            """INSERT INTO youtube_playlists
+               (id,title,description,privacy_status,status,content_ids_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            ("uncertain-create", "Uncertain Mix", "", "private", "queued", json.dumps([]), now, now),
+        )
+
+    class Publisher:
+        def __init__(self):
+            self.create_calls = 0
+        async def create_playlist(self, *args):
+            self.create_calls += 1
+            raise PlaylistMutationOutcomeUnknown("simulated lost response")
+
+    publisher = Publisher()
+    workflow = Workflow.__new__(Workflow)
+    workflow.publisher = publisher
+    job = {"payload": {"playlist_id": "uncertain-create"}}
+
+    with pytest.raises(PlaylistMutationOutcomeUnknown):
+        await workflow.create_youtube_playlist(job)
+    with connect() as conn:
+        status = conn.execute(
+            "SELECT status FROM youtube_playlists WHERE id='uncertain-create'"
+        ).fetchone()["status"]
+    assert status == "creation_unknown"
+
+    with pytest.raises(RuntimeError, match="outcome is uncertain"):
+        await workflow.create_youtube_playlist(job)
+    assert publisher.create_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_workflow_recovers_stale_creating_state_without_second_create():
+    import json
+    from datetime import datetime, timezone
+    from app.database.database import connect
+    from app.workflow.handlers import Workflow
+
+    now = datetime.now(timezone.utc).isoformat()
+    with connect() as conn:
+        conn.execute(
+            """INSERT INTO youtube_playlists
+               (id,title,description,privacy_status,status,content_ids_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            ("crashed-create", "Crashed Mix", "", "private", "creating", json.dumps([]), now, now),
+        )
+
+    class Publisher:
+        def __init__(self):
+            self.create_calls = 0
+        async def create_playlist(self, *args):
+            self.create_calls += 1
+            return "PL-should-not-be-created"
+
+    publisher = Publisher()
+    workflow = Workflow.__new__(Workflow)
+    workflow.publisher = publisher
+    with pytest.raises(RuntimeError, match="outcome is uncertain"):
+        await workflow.create_youtube_playlist({"payload": {"playlist_id": "crashed-create"}})
+    assert publisher.create_calls == 0
+    with connect() as conn:
+        status = conn.execute(
+            "SELECT status FROM youtube_playlists WHERE id='crashed-create'"
+        ).fetchone()["status"]
+    assert status == "creation_unknown"
+
+
+@pytest.mark.asyncio
+async def test_workflow_marks_definitive_playlist_creation_failure():
+    import json
+    from datetime import datetime, timezone
+    from app.database.database import connect
+    from app.workflow.handlers import Workflow
+    from app.youtube.uploader import YouTubeAPIError
+
+    now = datetime.now(timezone.utc).isoformat()
+    with connect() as conn:
+        conn.execute(
+            """INSERT INTO youtube_playlists
+               (id,title,description,privacy_status,status,content_ids_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            ("denied-create", "Denied Mix", "", "private", "queued", json.dumps([]), now, now),
+        )
+
+    class Publisher:
+        async def create_playlist(self, *args):
+            raise YouTubeAPIError(403, "insufficient permissions")
+
+    workflow = Workflow.__new__(Workflow)
+    workflow.publisher = Publisher()
+    with pytest.raises(YouTubeAPIError):
+        await workflow.create_youtube_playlist({"payload": {"playlist_id": "denied-create"}})
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT status,error FROM youtube_playlists WHERE id='denied-create'"
+        ).fetchone()
+    assert row["status"] == "failed"
+    assert "insufficient permissions" in row["error"]

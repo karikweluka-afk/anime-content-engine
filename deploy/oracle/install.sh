@@ -22,7 +22,7 @@ if [[ "$(id -un)" != "$APP_USER" ]]; then
 fi
 
 chmod 600 .env
-python scripts/validate_config.py
+python3 scripts/validate_config.py
 
 if [[ ! -f .env ]]; then
   cp .env.example .env
@@ -31,8 +31,10 @@ if [[ ! -f .env ]]; then
   exit 1
 fi
 
-if grep -q '^ACE_API_KEY=replace-with-a-long-random-secret$' .env || ! grep -q '^ACE_API_KEY=.' .env; then
-  echo "Set a unique ACE_API_KEY in $APP_DIR/.env before installation." >&2
+API_KEY="$(sed -n 's/^ACE_API_KEY=//p' .env | tail -n 1)"
+if [[ -z "$API_KEY" || "$API_KEY" == "replace-with-a-long-random-secret" || ${#API_KEY} -lt 32 ]]; then
+  echo "Set ACE_API_KEY to a unique random secret of at least 32 characters in $APP_DIR/.env." >&2
+  echo "Generate one with: openssl rand -hex 32" >&2
   exit 1
 fi
 

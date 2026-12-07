@@ -323,3 +323,10 @@ Example request:
 ```
 
 Use `GET /music/playlists` to monitor the remote playlist ID and per-video insertion state. If playlist creation has an ambiguous network outcome, the engine marks it `creation_unknown` and refuses to create a duplicate. Find the playlist in YouTube Studio, verify that it belongs to the channel, then submit its ID to `POST /music/playlists/{playlist_id}/reconcile` to resume adding videos safely.
+
+
+### YouTube playlist quota and crash recovery
+
+YouTube Data API playlist creation and playlist-item insertion each cost 50 quota units; listing playlist items costs 1 unit per request. A playlist containing 50 videos therefore costs up to 2,550 units before pagination or retries. The default project allocation is 10,000 units/day for most methods, separate from dedicated upload and search buckets. Monitor quota usage in Google Cloud Console before increasing batch sizes. See the [official quota table](https://developers.google.com/youtube/data/determine_quota_cost).
+
+The engine marks a playlist `creating` before sending the remote create request. If a worker exits during that request, the recovered job moves the record to `creation_unknown` instead of risking a duplicate playlist. Verify the result in YouTube Studio and use the reconcile endpoint. For a definitive failure or a partially populated playlist, correct the underlying issue and use the retry endpoint.

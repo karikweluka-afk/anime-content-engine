@@ -26,7 +26,7 @@ The host needs Python 3.11 or newer, FFmpeg, ffprobe, eSpeak NG, and at least 2 
 ## Install
 
 1. Clone the reviewed branch/commit and inspect it before installation.
-2. Copy `.env.example` to `.env`, set a unique `ACE_API_KEY`, and leave optional provider credentials empty until authorized.
+2. Copy `.env.example` to `.env`, set `ACE_API_KEY` to a unique random value of at least 32 characters (generate one with `openssl rand -hex 32`), and leave optional provider credentials empty until authorized.
 3. Set permissions with `chmod 600 .env`.
 4. Run as the application user: `APP_DIR="$PWD" APP_USER="$USER" bash deploy/oracle/install.sh` (the script uses sudo for system packages and systemd).
 
@@ -46,7 +46,7 @@ The non-live provider probe reports which adapters have credentials. Do not expo
 ssh -i "$env:USERPROFILE\.ssh\anime-engine-oracle" -L 8080:127.0.0.1:8080 ubuntu@YOUR_ORACLE_PUBLIC_IP
 ```
 
-Then browse to `http://127.0.0.1:8080/docs` locally. Use the actual private-key filename and server address on your machine; never paste the private key into chat.
+Then browse to `http://127.0.0.1:8080/docs` locally. If your SSH key is not loaded in the agent or a default SSH location, add `-i /path/to/private-key`; never paste the private key into chat.
 
 ## Update and rollback
 
