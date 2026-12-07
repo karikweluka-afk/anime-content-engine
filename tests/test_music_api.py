@@ -75,3 +75,81 @@ def test_music_generation_is_disabled_without_explicit_enablement(client, monkey
     response = client.post("/music/plan?limit=1", headers=auth())
     assert response.status_code == 409
     assert "disabled" in response.json()["detail"]
+
+
+def _seed_published_release(content_id, video_id):
+    from datetime import datetime, timezone
+    from app.database.database import connect
+    now = datetime.now(timezone.utc).isoformat()
+    with connect() as conn:
+        conn.execute(
+            """INSERT INTO content_items
+               (id,type,title,status,priority,spoiler_level,metadata_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?,?)""",
+            (content_id, "music_longform", content_id, "published", 50, 0, "{}", now, now),
+        )
+        conn.execute(
+            """INSERT INTO publications
+               (id,content_item_id,platform,external_id,status,published_at,metadata_json,created_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            (f"pub-{content_id}", content_id, "youtube", video_id, "published", now, "{}", now),
+        )
+
+
+def test_youtube_playlist_requires_all_releases_to_be_published(client):
+    response = client.post(
+        "/music/playlists",
+        json={"content_ids": ["not-published"], "title": "Test Mix"},
+        headers=auth(),
+    )
+    assert response.status_code == 409
+    assert "already be published" in response.json()["detail"]["message"]
+
+
+def test_youtube_playlist_enqueues_only_published_releases(client):
+    _seed_published_release("music-a", "video-a")
+    _seed_published_release("music-b", "video-b")
+    response = client.post(
+        "/music/playlists",
+        json={
+            "content_ids": ["music-a", "music-b"],
+            "title": "Anime Villain Themes",
+            "description": "Original tracks",
+            "privacy_status": "unlisted",
+        },
+        headers=auth(),
+    )
+    assert response.status_code == 202
+    assert response.json()["item_count"] == 2
+    assert response.json()["job_id"]
+    listed = client.get("/music/playlists", headers=auth())
+    assert listed.status_code == 200
+    assert listed.json()["playlists"][0]["title"] == "Anime Villain Themes"
+
+
+def test_youtube_playlist_reconciliation_resumes_unknown_creation(client):
+    import json
+    from datetime import datetime, timezone
+    from app.database.database import connect
+    now = datetime.now(timezone.utc).isoformat()
+    with connect() as conn:
+        conn.execute(
+            """INSERT INTO youtube_playlists
+               (id,title,description,privacy_status,status,content_ids_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            ("playlist-local", "Test Mix", "", "private", "creation_unknown",
+             json.dumps(["music-a"]), now, now),
+        )
+    response = client.post(
+        "/music/playlists/playlist-local/reconcile",
+        json={"youtube_playlist_id": "PLabcdef12345"},
+        headers=auth(),
+    )
+    assert response.status_code == 202
+    assert response.json()["youtube_playlist_id"] == "PLabcdef12345"
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT youtube_playlist_id,status FROM youtube_playlists WHERE id='playlist-local'"
+        ).fetchone()
+    assert row["youtube_playlist_id"] == "PLabcdef12345"
+    assert row["status"] == "adding_items"
