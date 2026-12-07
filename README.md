@@ -287,3 +287,12 @@ python scripts/youtube_auth.py
 4. Copy only the `refresh_token` value into `YOUTUBE_REFRESH_TOKEN` in the Oracle `.env` file using a secure method. Do not commit the token file or send credentials in chat. The cloud worker refreshes access tokens automatically.
 
 The OAuth scopes cover video upload and read-only YouTube Analytics. Playlist creation is not currently part of this release.
+
+
+To open the local API documentation from Windows without exposing port 8080 publicly, keep an SSH tunnel open in PowerShell:
+
+```powershell
+ssh -L 8080:127.0.0.1:8080 ubuntu@<ORACLE_PUBLIC_IP>
+```
+
+Then open `http://127.0.0.1:8080/docs` in the Windows browser. The same tunnel can be used to call the authenticated music and human-review endpoints.
