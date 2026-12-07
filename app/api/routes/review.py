@@ -1,0 +1,184 @@
+"""Authenticated human-review queue and approval workflow for publishable content."""
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timezone
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.api.auth import require_api_key
+from app.database.database import connect
+from app.queue.queue import JobQueue
+
+router = APIRouter(prefix="/review", tags=["review"])
+
+
+class ReviewDecision(BaseModel):
+    decision: Literal["approve", "reject", "hold"]
+    reviewer: str = Field(min_length=1, max_length=120)
+    notes: str = Field(default="", max_length=4000)
+    rights_status: Literal["original", "cleared"] | None = None
+    rights_evidence: str = Field(default="", max_length=4000)
+    audience_classification: Literal["made_for_kids", "not_made_for_kids"] = "not_made_for_kids"
+    ai_disclosure_required: bool = False
+    ai_disclosed: bool = False
+
+
+def _video_path(conn, content_id: str, content_type: str):
+    if content_type == "music_longform":
+        row = conn.execute(
+            "SELECT video_path FROM longform_videos WHERE content_id=?",
+            (content_id,),
+        ).fetchone()
+        return row["video_path"] if row else None
+    row = conn.execute(
+        "SELECT manifest_json FROM production_manifests WHERE content_id=?",
+        (content_id,),
+    ).fetchone()
+    if not row:
+        return None
+    try:
+        return json.loads(row["manifest_json"]).get("video_path")
+    except (TypeError, json.JSONDecodeError):
+        return None
+
+
+@router.get("/pending")
+async def pending_reviews(
+    limit: int = Query(default=50, ge=1, le=200),
+    _auth=Depends(require_api_key),
+):
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM content_items WHERE status='ready_to_publish' ORDER BY updated_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        pending = []
+        for row in rows:
+            item = dict(row)
+            meta = json.loads(item["metadata_json"] or "{}")
+            if not meta.get("human_review_required", False):
+                continue
+            pending.append({
+                "content_id": item["id"],
+                "type": item["type"],
+                "title": item["title"],
+                "created_at": item["created_at"],
+                "updated_at": item["updated_at"],
+                "narration": meta.get("narration"),
+                "lyrics": meta.get("lyrics"),
+                "video_path": _video_path(conn, item["id"], item["type"]),
+                "copyright_status": meta.get("copyright_status"),
+                "copyright_scan_status": meta.get("copyright_scan_status"),
+                "third_party_content": meta.get("third_party_content", False),
+            })
+    return {"pending": pending}
+
+
+@router.post("/{content_id}")
+async def decide_review(
+    content_id: str,
+    request: ReviewDecision,
+    _auth=Depends(require_api_key),
+):
+    now = datetime.now(timezone.utc).isoformat()
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM content_items WHERE id=?",
+            (content_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Content item not found")
+        if row["status"] != "ready_to_publish":
+            raise HTTPException(status_code=409, detail="Only ready_to_publish content can be reviewed")
+        meta = json.loads(row["metadata_json"] or "{}")
+        if request.decision == "approve":
+            if request.rights_status is None or len(request.rights_evidence.strip()) < 10:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Approval requires a rights status and a meaningful rights-evidence note",
+                )
+            if request.ai_disclosure_required and not request.ai_disclosed:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Required synthetic/altered-content disclosure must be confirmed before approval",
+                )
+            video_path = _video_path(conn, content_id, row["type"])
+            if not video_path:
+                raise HTTPException(status_code=409, detail="No rendered video is attached to this content item")
+
+            is_cleared_third_party = request.rights_status == "cleared"
+            meta.update({
+                "copyright_status": request.rights_status,
+                "copyright_scan_status": "cleared" if is_cleared_third_party else "not_needed_original",
+                "third_party_content": is_cleared_third_party,
+                "third_party_rights_cleared": True,
+                "policy_status": "pass",
+                "audience_classification": request.audience_classification,
+                "human_review_required": False,
+                "ai_disclosure_required": request.ai_disclosure_required,
+                "ai_disclosed": request.ai_disclosed,
+                "human_review": {
+                    "decision": "approved",
+                    "reviewer": request.reviewer,
+                    "notes": request.notes,
+                    "rights_status": request.rights_status,
+                    "rights_evidence": request.rights_evidence,
+                    "reviewed_at": now,
+                },
+            })
+            conn.execute(
+                "UPDATE content_items SET metadata_json=?,updated_at=? WHERE id=?",
+                (json.dumps(meta, sort_keys=True), now, content_id),
+            )
+
+            assets = conn.execute("SELECT id,metadata_json FROM assets").fetchall()
+            for asset in assets:
+                try:
+                    asset_meta = json.loads(asset["metadata_json"] or "{}")
+                except json.JSONDecodeError:
+                    continue
+                if asset_meta.get("content_id") != content_id:
+                    continue
+                asset_meta.update({
+                    "rights_cleared": True,
+                    "rights_basis": request.rights_evidence,
+                    "third_party_content": is_cleared_third_party,
+                    "third_party_rights_cleared": True,
+                })
+                conn.execute(
+                    "UPDATE assets SET metadata_json=? WHERE id=?",
+                    (json.dumps(asset_meta, sort_keys=True), asset["id"]),
+                )
+            conn.execute(
+                """INSERT INTO safety_reviews
+                   (id,content_id,status,errors_json,warnings_json,flags_json,created_at)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (str(uuid.uuid4()), content_id, "human_approved", "[]", "[]", "[]", now),
+            )
+        else:
+            meta["human_review_required"] = True
+            meta["human_review"] = {
+                "decision": request.decision,
+                "reviewer": request.reviewer,
+                "notes": request.notes,
+                "reviewed_at": now,
+            }
+            status = "rejected" if request.decision == "reject" else row["status"]
+            conn.execute(
+                "UPDATE content_items SET status=?,metadata_json=?,updated_at=? WHERE id=?",
+                (status, json.dumps(meta, sort_keys=True), now, content_id),
+            )
+            return {"ok": True, "content_id": content_id, "decision": request.decision}
+
+    job_id = JobQueue().enqueue(
+        "publish_youtube",
+        {"content_id": content_id, "video_path": video_path},
+        priority=60,
+        idempotency_key=f"publish:youtube:{content_id}:review:{uuid.uuid4().hex}",
+        compute_class="light",
+    )
+    return {"ok": True, "content_id": content_id, "decision": "approved", "publication_job_id": job_id}
