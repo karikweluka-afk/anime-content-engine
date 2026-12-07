@@ -347,15 +347,6 @@ class Workflow:
         if not re.fullmatch(r"\d{4}-\d{2}", month):
             raise ValueError("month must use YYYY-MM format")
 
-        end_date = datetime.now(timezone.utc).date()
-        start_date = end_date - timedelta(days=89)
-        analytics_rows = await self.analytics_client.query_video_views(
-            channel_id, start_date=start_date, end_date=end_date,
-        )
-        views_by_video = {
-            str(row.get("video")): float(row.get("views") or 0)
-            for row in analytics_rows if row.get("video")
-        }
         with connect() as conn:
             rows = conn.execute(
                 """SELECT c.id,c.title,c.metadata_json,v.video_path,v.duration_seconds,
@@ -366,6 +357,22 @@ class Workflow:
                    JOIN longform_videos v ON v.content_id=c.id AND v.status='rendered'
                    WHERE c.type='music_longform' AND c.status IN ('ready_to_publish','published')""",
             ).fetchall()
+        published_video_ids = [str(row["youtube_video_id"]) for row in rows]
+        end_date = datetime.now(timezone.utc).date()
+        start_date = end_date - timedelta(days=89)
+        views_by_video = {}
+        # Query only the channel's published music IDs, in bounded batches, so
+        # popular non-music uploads cannot crowd music releases out of the API's
+        # 200-row result limit.
+        for offset in range(0, len(published_video_ids), 50):
+            batch = published_video_ids[offset:offset + 50]
+            analytics_rows = await self.analytics_client.query_video_views(
+                channel_id, start_date=start_date, end_date=end_date, video_ids=batch,
+            )
+            views_by_video.update({
+                str(row.get("video")): float(row.get("views") or 0)
+                for row in analytics_rows if row.get("video")
+            })
 
         eligible = []
         for row in rows:
