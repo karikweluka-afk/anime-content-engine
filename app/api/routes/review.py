@@ -153,7 +153,6 @@ async def decide_review(
                 asset_meta.update({
                     "rights_cleared": True,
                     "rights_basis": request.rights_evidence,
-                    "third_party_content": is_cleared_third_party,
                     "third_party_rights_cleared": True,
                 })
                 conn.execute(
