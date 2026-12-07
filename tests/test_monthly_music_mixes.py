@@ -11,7 +11,11 @@ from app.workflow.handlers import Workflow
 
 
 class FakeAnalytics:
+    def __init__(self):
+        self.calls = []
+
     async def query_video_view_counts(self, video_ids):
+        self.calls.append(list(video_ids))
         return [
             {"video": f"yt-{i}", "views": str(1000 - i * 10)}
             for i in range(11)
@@ -70,6 +74,13 @@ def test_monthly_mix_selects_only_top_viewed_published_tracks_in_requested_genre
         "payload": {"genre": "sad", "channel_id": "channel-test",
                     "month": "2026-12", "target_seconds": 1800}
     }))
+    # The next genre reuses the same published-video view snapshot.
+    other_genre = asyncio.run(workflow.compile_monthly_music_mix({
+        "payload": {"genre": "party", "channel_id": "channel-test",
+                    "month": "2026-12", "target_seconds": 1800}
+    }))
+    assert other_genre["status"] == "skipped_insufficient_catalog"
+    assert len(workflow.analytics_client.calls) == 1
 
     assert result["genre"] == "sad"
     assert result["selected_tracks"] == 10
