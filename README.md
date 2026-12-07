@@ -258,3 +258,10 @@ Compilations are also held for human rights and audience review before YouTube u
 A second long-form music adapter, `eleven-music`, uses the official Eleven Music API with `music_v2_5` composition plans, section-level lyrics and durations. It supports vocal generation and up to five-minute tracks. The API is available to paid ElevenLabs subscribers; commercial rights depend on the active subscription tier. Its provider entry therefore remains `requires_review` by default. Set `ELEVENLABS_API_KEY`, confirm the subscription's commercial-use grant, then change only this provider's `license_status` to `commercial_ok` if the plan permits the intended YouTube use. The API's free website access is not the same as API access.
 
 The adapter is a paid fallback behind ACE-Step. It does not remove the requirement to review character-related rights or the final release before publication.
+
+
+## Low-cost text-generation fallback
+
+When the free OpenRouter Gemma 4 quota is exhausted, `groq-gpt-oss-20b` provides a low-cost hosted fallback using `openai/gpt-oss-20b`. The model is available under Apache-2.0 and is suitable for commercial deployment subject to the model usage policy. Groq's current developer-plan listing shows 30 requests/minute and 1,000 requests/day for this model; current published token pricing is approximately $0.075 per million input tokens and $0.30 per million output tokens. These figures can change, so check the live [Groq model list](https://console.groq.com/docs/models) and [rate limits](https://console.groq.com/docs/rate-limits) before budgeting. The model license is documented by [OpenAI](https://help.openai.com/en/articles/11870455-openai-open-weight-models-gpt-oss).
+
+Both the free and low-cost providers are separate pool entries. The router can fall through to Groq after an OpenRouter rate-limit response when both API keys are configured.
