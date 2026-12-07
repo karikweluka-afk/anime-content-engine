@@ -77,3 +77,73 @@ async def test_create_playlist_persists_youtube_id(monkeypatch):
     assert seen["params"] == {"part": "snippet,status"}
     assert seen["json"]["snippet"]["title"] == "Mix"
     assert seen["json"]["status"]["privacyStatus"] == "unlisted"
+
+
+@pytest.mark.asyncio
+async def test_workflow_persists_playlist_and_item_progress():
+    import json
+    from datetime import datetime, timezone
+    from app.database.database import connect
+    from app.workflow.handlers import Workflow
+
+    now = datetime.now(timezone.utc).isoformat()
+    with connect() as conn:
+        for content_id, video_id in (("music-a", "video-a"), ("music-b", "video-b")):
+            conn.execute(
+                """INSERT INTO content_items
+                   (id,type,title,status,priority,spoiler_level,metadata_json,created_at,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (content_id, "music_longform", content_id, "published", 50, 0, "{}", now, now),
+            )
+            conn.execute(
+                """INSERT INTO publications
+                   (id,content_item_id,platform,external_id,status,published_at,metadata_json,created_at)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                (f"pub-{content_id}", content_id, "youtube", video_id, "published", now, "{}", now),
+            )
+        conn.execute(
+            """INSERT INTO youtube_playlists
+               (id,title,description,privacy_status,status,content_ids_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            ("playlist-local", "Test Mix", "Description", "unlisted", "queued",
+             json.dumps(["music-a", "music-b"]), now, now),
+        )
+
+    class Publisher:
+        def __init__(self):
+            self.created = 0
+            self.added = []
+        async def create_playlist(self, title, description, privacy):
+            self.created += 1
+            assert (title, description, privacy) == ("Test Mix", "Description", "unlisted")
+            return "PL-test-12345"
+        async def add_video_to_playlist(self, playlist_id, video_id, position):
+            self.added.append((playlist_id, video_id, position))
+
+    publisher = Publisher()
+    workflow = Workflow.__new__(Workflow)
+    workflow.publisher = publisher
+    job = {"payload": {"playlist_id": "playlist-local"}}
+
+    first = await workflow.create_youtube_playlist(job)
+    second = await workflow.create_youtube_playlist(job)
+
+    assert first["status"] == "published"
+    assert second["status"] == "published"
+    assert publisher.created == 1
+    assert publisher.added == [
+        ("PL-test-12345", "video-a", 0),
+        ("PL-test-12345", "video-b", 1),
+    ]
+    with connect() as conn:
+        playlist = conn.execute(
+            "SELECT youtube_playlist_id,status FROM youtube_playlists WHERE id='playlist-local'"
+        ).fetchone()
+        items = conn.execute(
+            "SELECT content_item_id,position,status FROM youtube_playlist_items WHERE playlist_id='playlist-local' ORDER BY position"
+        ).fetchall()
+    assert playlist["youtube_playlist_id"] == "PL-test-12345"
+    assert playlist["status"] == "published"
+    assert [(row["content_item_id"], row["position"], row["status"]) for row in items] == [
+        ("music-a", 0, "added"), ("music-b", 1, "added")
+    ]
