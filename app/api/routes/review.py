@@ -23,6 +23,7 @@ class ReviewDecision(BaseModel):
     rights_status: Literal["original", "cleared"] | None = None
     rights_evidence: str = Field(default="", max_length=4000)
     audience_classification: Literal["made_for_kids", "not_made_for_kids"] | None = None
+    privacy_status: Literal["private", "unlisted", "public"] = "private"
     ai_disclosure_required: bool = False
     ai_disclosed: bool = False
 
@@ -80,6 +81,7 @@ async def pending_reviews(
                 "ai_disclosure_required": meta.get("ai_disclosure_required", False),
                 "ai_disclosed": meta.get("ai_disclosed", False),
                 "audience_classification": meta.get("audience_classification"),
+                "privacy_status": meta.get("privacy_status", "private"),
                 "policy_status": meta.get("policy_status"),
             })
     return {"pending": pending}
@@ -159,6 +161,7 @@ async def decide_review(
                 "third_party_rights_cleared": True,
                 "policy_status": "pass",
                 "audience_classification": request.audience_classification,
+                "privacy_status": request.privacy_status,
                 "human_review_required": False,
                 "ai_disclosure_required": request.ai_disclosure_required,
                 "ai_disclosed": request.ai_disclosed,
