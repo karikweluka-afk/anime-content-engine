@@ -20,7 +20,7 @@ from app.content.music_pipeline import MusicPipeline
 from app.production.longform import LongformEngine, CompilationEngine
 from app.publishing.gate import PublishGate
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 def _safe_music_id(anime, character):
@@ -347,21 +347,24 @@ class Workflow:
         if not re.fullmatch(r"\d{4}-\d{2}", month):
             raise ValueError("month must use YYYY-MM format")
 
+        end_date = datetime.now(timezone.utc).date()
+        start_date = end_date - timedelta(days=89)
+        analytics_rows = await self.analytics_client.query_video_views(
+            channel_id, start_date=start_date, end_date=end_date,
+        )
+        views_by_video = {
+            str(row.get("video")): float(row.get("views") or 0)
+            for row in analytics_rows if row.get("video")
+        }
         with connect() as conn:
             rows = conn.execute(
                 """SELECT c.id,c.title,c.metadata_json,v.video_path,v.duration_seconds,
-                          SUM(COALESCE(CAST(json_extract(a.metrics_json,'$.views') AS REAL),0)) AS period_views
+                          p.external_id AS youtube_video_id
                    FROM content_items c
                    JOIN publications p ON p.content_item_id=c.id AND p.platform='youtube'
                         AND p.status='published' AND p.external_id IS NOT NULL
                    JOIN longform_videos v ON v.content_id=c.id AND v.status='rendered'
-                   JOIN youtube_analytics_daily a ON a.video_id=p.external_id AND a.channel_id=?
-                        AND date(a.day)>=date('now','-90 days')
-                   WHERE c.type='music_longform' AND c.status IN ('ready_to_publish','published')
-                   GROUP BY c.id,c.title,c.metadata_json,v.video_path,v.duration_seconds
-                   HAVING period_views>0
-                   ORDER BY period_views DESC,c.created_at DESC""",
-                (channel_id,),
+                   WHERE c.type='music_longform' AND c.status IN ('ready_to_publish','published')""",
             ).fetchall()
 
         eligible = []
@@ -369,8 +372,9 @@ class Workflow:
             meta = json.loads(row["metadata_json"] or "{}")
             music = meta.get("music") or {}
             row_genre = meta.get("genre") or music.get("genre")
-            if row_genre == genre and Path(row["video_path"]).is_file():
-                eligible.append({**dict(row), "period_views": float(row["period_views"] or 0)})
+            views = views_by_video.get(str(row["youtube_video_id"]), 0.0)
+            if row_genre == genre and views > 0 and Path(row["video_path"]).is_file():
+                eligible.append({**dict(row), "period_views": views})
         eligible.sort(key=lambda item: (-item["period_views"], item["id"]))
         selected = []
         duration_total = 0.0
