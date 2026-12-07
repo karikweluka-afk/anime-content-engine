@@ -52,7 +52,7 @@ ALIASES = {
     "motivational": "motivation", "workout_music": "workout", "gym": "workout",
     "lofi": "lo_fi", "lo_fi_music": "lo_fi", "hiphop": "hip_hop",
     "hip_hop_music": "hip_hop", "edm": "electronic", "soundtrack": "cinematic",
-    "ost": "cinematic", "afrobeats": "afrobeat",
+    "ost": "cinematic", "afrobeats": "afrobeat", "randb": "r_and_b", "randb_music": "r_and_b",
 }
 
 
