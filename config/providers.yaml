@@ -13,9 +13,9 @@ providers:
       cost_tier: paid
     capacity: {}
 
-  # Groq's free plan exposes GPT-OSS 20B with organization-level request and
-  # token quotas. Request quota/reset headers are persisted; token ceilings
-  # are handled through 429 cooldowns. The model is Apache-2.0 licensed.
+  # Groq GPT-OSS 20B is Apache-2.0 licensed. The API can be free or metered
+  # depending on the account tier, which the engine cannot verify remotely.
+  # Keep it disabled until the owner confirms the account is on Groq Free.
   - id: groq-gpt-oss-20b
     kind: llm
     adapter: groq
@@ -28,6 +28,7 @@ providers:
       model: openai/gpt-oss-20b
       pool_priority: 35
       cost_tier: free
+      free_tier_confirmation_env: GROQ_FREE_TIER_CONFIRMED
     capacity: {}
 
   - id: groq
@@ -41,6 +42,7 @@ providers:
       base_url: https://api.groq.com/openai/v1
       model: openai/gpt-oss-20b
       pool_priority: 20
+      free_tier_confirmation_env: GROQ_FREE_TIER_CONFIRMED
     capacity: {}
 
   # Fixed free endpoint with an Apache-2.0 model; do not replace this

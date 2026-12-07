@@ -83,7 +83,7 @@ def validate(providers_path: Path, releases_path: Path, env_example_path: Path) 
             metadata = {}
         if metadata.get("cost_tier", "free") not in COST_TIERS:
             errors.append(f"{where}.metadata.cost_tier is invalid")
-        for key in ("api_key_env", "user_id_env"):
+        for key in ("api_key_env", "user_id_env", "free_tier_confirmation_env"):
             env_name = metadata.get(key)
             if env_name and env_name not in env_keys:
                 errors.append(f"{where}.metadata.{key}={env_name!r} is absent from .env.example")

@@ -34,3 +34,32 @@ def test_registry_capability_matching_is_exact(tmp_path, monkeypatch):
     registry.set_capacity("a", remaining=1, health="healthy")
     assert registry.available("text_generation")
     assert not registry.available("generation")
+
+
+def test_groq_provider_requires_explicit_free_tier_confirmation(tmp_path, monkeypatch):
+    config = tmp_path / "providers.yaml"
+    config.write_text(""" 
+providers:
+  - id: groq-free
+    kind: llm
+    adapter: groq
+    capabilities: [text_generation]
+    license_status: commercial_ok
+    enabled: true
+    metadata:
+      api_key_env: TEST_GROQ_KEY
+      free_tier_confirmation_env: TEST_GROQ_FREE_CONFIRMED
+      base_url: https://api.groq.com/openai/v1
+      model: openai/gpt-oss-20b
+""")
+    monkeypatch.setenv("TEST_GROQ_KEY", "test-key")
+    monkeypatch.delenv("TEST_GROQ_FREE_CONFIRMED", raising=False)
+    manager = ProviderManager(config)
+    router = manager.load()
+    assert "groq-free" not in router.adapters
+    assert manager.registry.get("groq-free")["health"] == "budget_disabled"
+
+    monkeypatch.setenv("TEST_GROQ_FREE_CONFIRMED", "1")
+    manager = ProviderManager(config)
+    router = manager.load()
+    assert "groq-free" in router.adapters

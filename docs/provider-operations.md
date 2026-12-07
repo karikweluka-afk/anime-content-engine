@@ -5,13 +5,13 @@ The provider router is designed to prefer approved free inference and fall back 
 ## Current text-generation routes
 
 1. **OpenRouter** — `google/gemma-4-26b-a4b-it:free`. The model is listed as a free variant and Gemma 4 is published under Apache 2.0. The OpenRouter free-model limit is 20 requests/minute and 50 requests/day for accounts with fewer than USD 10 in lifetime purchased credits; the daily limit rises to 1,000 after the threshold. Since the project is intended to remain no-spend, plan around the lower 50/day cap. Failed attempts count against that cap.
-2. **Groq** — `openai/gpt-oss-20b`. Groq offers a Free tier, but its published model rate-limit table is explicitly for the Developer plan, not the Free tier. Do not assume those Developer-plan numbers apply. Limits are organization-level; use the exact values shown in the Groq Console. The engine reads request quota/reset headers when returned and uses `Retry-After` cooldowns for token or request throttling.
+2. **Groq** — `openai/gpt-oss-20b`. Groq offers a Free tier, but the API can become metered on the Developer tier and the engine cannot inspect the account's billing tier. Groq therefore remains disabled until the owner verifies the account is on Free and sets `GROQ_FREE_TIER_CONFIRMED=1`. Its published model rate-limit table is for Developer, not Free; do not assume those numbers apply. The engine reads request quota/reset headers when returned and uses `Retry-After` cooldowns for throttling.
 
 The model license and the inference host's API terms are separate. Apache 2.0 permits commercial use of Gemma 4 weights, but it does not grant rights to third-party story material, source images, music, or trademarks.
 
 ## Routing and quota recovery
 
-- OpenRouter has the higher routing priority; Groq is the fallback.
+- OpenRouter has the higher routing priority; Groq is the fallback only after the owner explicitly confirms the account is on the no-cost Free tier.
 - A 429 response is treated as transient. The router honors `Retry-After` or the provider's reset header, marks the provider temporarily degraded, and returns it to service after the cooldown/reset.
 - Groq request quota is reconciled from its response headers. Token ceilings are enforced by upstream 429 responses; the router honors `Retry-After`, cools down the provider, and tries the next eligible provider.
 - OpenRouter free variants do not include successful-response rate-limit headers. On 429, the engine parses OpenRouter's `X-RateLimit-Reset` Unix-millisecond timestamp.
