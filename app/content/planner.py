@@ -135,11 +135,13 @@ class ContentPlanner:
                 item_types.append("big_moment")
             for item_type in item_types:
                 with connect() as conn:
+                    conn.execute("BEGIN IMMEDIATE")
                     exists = conn.execute(
                         "select 1 from content_items where source_event_id=? and type=?",
                         (event["id"], item_type),
                     ).fetchone()
                     if exists:
+                        conn.execute("COMMIT")
                         continue
                     item_id = str(uuid.uuid4())
                     item_meta = dict(meta)
@@ -167,4 +169,5 @@ class ContentPlanner:
                         (item_id, item_type, title, "planned", event["priority"], event["id"], int(intelligence["spoiler_level"]), json.dumps(item_meta, sort_keys=True)),
                     )
                     created.append(item_id)
+                    conn.execute("COMMIT")
         return created
