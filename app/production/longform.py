@@ -41,7 +41,21 @@ class LongformEngine:
         if safe_name.name != str(output_name) or safe_name.name in {'','.','..'} or any(x in str(output_name) for x in '/\\'):
             raise ValueError('Invalid output_name')
         out=self._dir(content_id)/safe_name
-        cmd=['ffmpeg','-y','-loop','1','-i',str(image_path),'-i',str(audio_path),'-vf','scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,format=yuv420p','-c:v','libx264','-tune','stillimage','-r','30','-c:a','aac','-b:a','192k','-shortest',str(out)]
+        # One artwork image remains on screen for the complete song. The
+        # waveform is rendered from the actual audio stream and moves in sync.
+        filter_graph = (
+            "[0:v]scale=1920:1080:force_original_aspect_ratio=increase,"
+            "crop=1920:1080,setsar=1[background];"
+            "[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
+            "showwaves=s=1600x220:mode=cline:rate=30:colors=0xE8D9FF,"
+            "format=rgba[wave];"
+            "[background][wave]overlay=(W-w)/2:H-h-110:shortest=1,"
+            "format=yuv420p[vout]"
+        )
+        cmd=['ffmpeg','-y','-loop','1','-i',str(image_path),'-i',str(audio_path),
+             '-filter_complex',filter_graph,'-map','[vout]','-map','1:a:0',
+             '-c:v','libx264','-preset','veryfast','-tune','stillimage','-r','30',
+             '-c:a','aac','-b:a','192k','-shortest','-movflags','+faststart',str(out)]
         subprocess.run(cmd,check=True,capture_output=True)
         duration=self._probe(out)
         with connect() as c:
