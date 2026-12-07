@@ -1,6 +1,11 @@
 from pathlib import Path
+import importlib.util
 
-from scripts.validate_config import validate
+SCRIPT_PATH = Path(__file__).resolve().parents[1] / 'scripts' / 'validate_config.py'
+SPEC = importlib.util.spec_from_file_location('validate_config', SCRIPT_PATH)
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+validate = MODULE.validate
 
 
 def test_checked_in_provider_release_and_env_configuration_is_valid():
