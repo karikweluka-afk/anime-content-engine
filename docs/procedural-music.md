@@ -47,7 +47,7 @@ The default procedural artwork provider is a no-quota abstract editorial fallbac
 
 ## Monthly genre mixes
 
-The worker registers one calendar-month schedule per configured genre when both `MUSIC_ENABLED=1` and `YOUTUBE_CHANNEL_ID` are present. The default genres are:
+The worker registers one calendar-month schedule per configured genre when `YOUTUBE_CHANNEL_ID` and a usable YouTube OAuth connection are present. This works even if new music generation is paused (`MUSIC_ENABLED=0`), because mixes are assembled from already-published tracks. The default genres are:
 
 - `sad` — Sad Music
 - `party` — Party Music
