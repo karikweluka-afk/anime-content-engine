@@ -4,6 +4,12 @@ from app.youtube.oauth import YouTubeOAuth
 from app.youtube.publisher import PublishResult
 
 
+class UploadOutcomeUnknown(RuntimeError):
+    """The remote upload may have completed; never start a duplicate upload."""
+
+    outcome_unknown = True
+
+
 class YouTubeResumableUploader:
     """Official YouTube resumable uploader with chunked transfer and retry."""
     INIT_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
@@ -17,6 +23,8 @@ class YouTubeResumableUploader:
         path = Path(video_path)
         if not path.is_file():
             raise FileNotFoundError(path)
+        if path.stat().st_size <= 0:
+            raise ValueError("Cannot upload an empty video")
         token = await self.oauth.access_token()
         body = {
             "snippet": {"title": metadata.title, "description": metadata.description,
@@ -30,12 +38,17 @@ class YouTubeResumableUploader:
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8",
                    "X-Upload-Content-Type": "video/mp4", "X-Upload-Content-Length": str(path.stat().st_size)}
         async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True) as client:
-            r = await client.post(self.INIT_URL, params={"part": "snippet,status"}, headers=headers, json=body)
+            try:
+                r = await client.post(self.INIT_URL, params={"part": "snippet,status"}, headers=headers, json=body)
+            except httpx.TransportError as exc:
+                raise UploadOutcomeUnknown("Upload session creation outcome is unknown; reconcile before retrying") from exc
+            if r.status_code >= 500:
+                raise UploadOutcomeUnknown(f"YouTube upload initialization outcome is unknown: {r.status_code}")
             if r.status_code >= 400:
                 raise RuntimeError(f"YouTube upload initialization failed: {r.status_code} {r.text[:1000]}")
             upload_url = r.headers.get("location")
             if not upload_url:
-                raise RuntimeError("YouTube did not return a resumable upload URL")
+                raise UploadOutcomeUnknown("YouTube returned no resumable upload URL; reconcile before retrying")
 
             total = path.stat().st_size
             offset = 0
@@ -47,7 +60,12 @@ class YouTubeResumableUploader:
                     end = offset + len(chunk) - 1
                     put_headers = {"Authorization": f"Bearer {token}", "Content-Type": "video/mp4",
                                    "Content-Length": str(len(chunk)), "Content-Range": f"bytes {offset}-{end}/{total}"}
-                    up = await client.put(upload_url, headers=put_headers, content=chunk)
+                    try:
+                        up = await client.put(upload_url, headers=put_headers, content=chunk)
+                    except httpx.TransportError as exc:
+                        raise UploadOutcomeUnknown("Video chunk upload outcome is unknown; reconcile before retrying") from exc
+                    if up.status_code >= 500:
+                        raise UploadOutcomeUnknown(f"YouTube chunk upload outcome is unknown: {up.status_code}")
                     if up.status_code in (200, 201):
                         result = up.json()
                         offset = total
@@ -65,5 +83,5 @@ class YouTubeResumableUploader:
                     raise RuntimeError("YouTube upload ended without a final response")
         vid = result.get("id")
         if not vid:
-            raise RuntimeError("YouTube upload response contained no video id")
+            raise UploadOutcomeUnknown("YouTube may have accepted the video but returned no video id; reconcile before retrying")
         return PublishResult(external_id=vid, status="published", url=f"https://www.youtube.com/watch?v={vid}", raw=result)
