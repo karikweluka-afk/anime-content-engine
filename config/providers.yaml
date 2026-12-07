@@ -27,6 +27,21 @@ providers:
       pool_priority: 20
     capacity: {}
 
+  # Fixed free endpoint with an Apache-2.0 model; do not replace this
+  # model ID with an arbitrary free model without reviewing its model terms.
+  - id: openrouter-gemma4-free
+    kind: llm
+    adapter: openrouter
+    capabilities: [text_generation, research, scripting, fact_check]
+    license_status: commercial_ok
+    enabled: true
+    metadata:
+      api_key_env: OPENROUTER_API_KEY
+      base_url: https://openrouter.ai/api/v1
+      model: google/gemma-4-26b-a4b-it:free
+      pool_priority: 25
+    capacity: {}
+
   # OpenRouter currently exposes a free pool. Keep its model configurable.
   - id: openrouter-free
     kind: llm
