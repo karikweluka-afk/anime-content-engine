@@ -22,7 +22,7 @@ class ReviewDecision(BaseModel):
     notes: str = Field(default="", max_length=4000)
     rights_status: Literal["original", "cleared"] | None = None
     rights_evidence: str = Field(default="", max_length=4000)
-    audience_classification: Literal["made_for_kids", "not_made_for_kids"] = "not_made_for_kids"
+    audience_classification: Literal["made_for_kids", "not_made_for_kids"] | None = None
     ai_disclosure_required: bool = False
     ai_disclosed: bool = False
 
@@ -100,6 +100,11 @@ async def decide_review(
                 raise HTTPException(
                     status_code=422,
                     detail="Approval requires a rights status and a meaningful rights-evidence note",
+                )
+            if request.audience_classification is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Approval requires an explicit made-for-kids audience classification",
                 )
             if request.ai_disclosure_required and not request.ai_disclosed:
                 raise HTTPException(
