@@ -103,7 +103,7 @@ def classify_profile_genres(tags=None, emotional_state="", personality="", story
         return ["other"]
     # Keep close, meaningful secondary categories (e.g. sad + phonk), but
     # discard weak incidental word matches. Stable taxonomy order breaks ties.
-    threshold = max(2, best_score * 0.7)
+    threshold = max(2, best_score * 0.5)
     return [
         genre for genre, score in sorted(scores.items(), key=lambda item: (-item[1], list(scores).index(item[0])))
         if score >= threshold
