@@ -145,6 +145,8 @@ The authenticated API exposes the long-form music catalog and production queue:
 - `GET /music/releases` — inspect generated songs, videos, and release status.
 - `POST /music/compile` — combine 2–50 rendered music videos into a long-form compilation.
 - `GET /music/compilations` — inspect compilation status.
+- `POST /music/playlists` — create a YouTube playlist from 1–50 already-published music releases.
+- `GET /music/playlists` — inspect playlist creation and item-insertion status.
 
 Authenticated API routes require `X-API-Key: $ACE_API_KEY`. Music scheduling is disabled by default. After a no-cost commercial music provider is configured and tested, set `MUSIC_ENABLED=1`; then configure `MUSIC_POLL_SECONDS` and `MUSIC_BATCH_LIMIT`. Set `MUSIC_REPEAT_RELEASES=1` to generate a new version for existing character profiles on each scheduled pass; the default `0` creates only the first release per profile.
 
@@ -286,7 +288,7 @@ python scripts/youtube_auth.py
 3. Complete consent in the browser. The script writes `data/secrets/youtube_token.json`.
 4. Copy only the `refresh_token` value into `YOUTUBE_REFRESH_TOKEN` in the Oracle `.env` file using a secure method. Do not commit the token file or send credentials in chat. The cloud worker refreshes access tokens automatically.
 
-The OAuth scopes cover video upload and read-only YouTube Analytics. Playlist creation is not currently part of this release.
+The OAuth bootstrap requests YouTube channel-management permission plus read-only YouTube Analytics so the engine can upload videos and create playlists. If you previously authorized the narrower upload-only scope, run the bootstrap again and grant the expanded permission; update the cloud refresh token securely.
 
 
 To open the local API documentation from Windows without exposing port 8080 publicly, keep an SSH tunnel open in PowerShell:
@@ -303,3 +305,21 @@ Then open `http://127.0.0.1:8080/docs` in the Windows browser. The same tunnel c
 The release monitor stores source URLs from configured Manga Plus, VIZ and AniList adapters. Research fetches those linked pages directly before considering web search. If no approved search provider is available, it does not call a paid search API. The fact extractor must still produce at least three source-backed facts; otherwise the content item is marked `research_blocked` and script generation stops. This intentionally prefers a held item over an unsupported chapter/episode recap. Brave Search is treated as potentially billable and remains behind the default-off budget guard.
 
 Use `GET /research/blocked` to inspect items held for insufficient evidence and `POST /research/{content_id}/retry` after new official sources become available.
+
+
+### YouTube music playlists
+
+Create a playlist only from releases that have already been published to YouTube. The API rejects unpublished or failed releases rather than creating an incomplete playlist. Playlist creation and item insertion are durable jobs; item membership is checked against YouTube before insertion so a retried job does not duplicate entries.
+
+Example request:
+
+```json
+{
+  "content_ids": ["music-example-character-a", "music-example-character-b"],
+  "title": "Anime Villain Themes — Volume 1",
+  "description": "Original character-inspired tracks.",
+  "privacy_status": "unlisted"
+}
+```
+
+Use `GET /music/playlists` to monitor the remote playlist ID and per-video insertion state. If the playlist-creation request itself has an ambiguous network outcome, the engine marks it `creation_unknown` and deliberately refuses to create a duplicate; reconcile it in YouTube Studio before taking further action.

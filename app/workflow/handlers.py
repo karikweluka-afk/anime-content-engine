@@ -53,6 +53,7 @@ class Workflow:
         worker.register("plan_music", self.plan_music)
         worker.register("produce_music", self.produce_music)
         worker.register("compile_music", self.compile_music)
+        worker.register("create_youtube_playlist", self.create_youtube_playlist)
 
     async def plan_content(self, job):
         ids = ContentPlanner().plan_recent(limit=int(job.get("payload", {}).get("limit", 20)))
@@ -303,6 +304,83 @@ class Workflow:
             "duration_seconds": compilation["duration_seconds"] if compilation else None,
             "source_count": len(content_ids),
         }
+
+
+    async def create_youtube_playlist(self, job):
+        if self.publisher is None or not hasattr(self.publisher, "create_playlist"):
+            raise RuntimeError("YouTube playlist publisher is not configured")
+        playlist_id = job["payload"]["playlist_id"]
+        with connect() as conn:
+            playlist = conn.execute("SELECT * FROM youtube_playlists WHERE id=?", (playlist_id,)).fetchone()
+        if not playlist:
+            raise KeyError(playlist_id)
+        if playlist["status"] == "creation_unknown":
+            exc = RuntimeError("Playlist creation outcome is unknown; reconcile the playlist in YouTube Studio before retrying")
+            exc.retryable = False
+            raise exc
+        content_ids = json.loads(playlist["content_ids_json"] or "[]")
+        youtube_playlist_id = playlist["youtube_playlist_id"]
+        if not youtube_playlist_id:
+            try:
+                youtube_playlist_id = await self.publisher.create_playlist(
+                    playlist["title"], playlist["description"], playlist["privacy_status"]
+                )
+            except Exception as exc:
+                if getattr(exc, "outcome_unknown", False):
+                    with connect() as conn:
+                        conn.execute(
+                            "UPDATE youtube_playlists SET status='creation_unknown',error=?,updated_at=datetime('now') WHERE id=?",
+                            (str(exc), playlist_id),
+                        )
+                    exc.retryable = False
+                raise
+            with connect() as conn:
+                conn.execute(
+                    "UPDATE youtube_playlists SET youtube_playlist_id=?,status='adding_items',error=NULL,updated_at=datetime('now') WHERE id=?",
+                    (youtube_playlist_id, playlist_id),
+                )
+        for position, content_id in enumerate(content_ids):
+            with connect() as conn:
+                item = conn.execute(
+                    """SELECT p.external_id,p.status FROM publications p
+                       WHERE p.content_item_id=? AND p.platform='youtube'""",
+                    (content_id,),
+                ).fetchone()
+                existing = conn.execute(
+                    "SELECT status FROM youtube_playlist_items WHERE playlist_id=? AND content_item_id=?",
+                    (playlist_id, content_id),
+                ).fetchone()
+            if not item or item["status"] != "published" or not item["external_id"]:
+                raise RuntimeError(f"Content item {content_id} is not published on YouTube")
+            if existing and existing["status"] == "added":
+                continue
+            try:
+                await self.publisher.add_video_to_playlist(youtube_playlist_id, item["external_id"], position)
+            except Exception as exc:
+                with connect() as conn:
+                    conn.execute(
+                        "UPDATE youtube_playlists SET status='partial',error=?,updated_at=datetime('now') WHERE id=?",
+                        (str(exc), playlist_id),
+                    )
+                raise
+            import uuid
+            now = datetime.now(timezone.utc).isoformat()
+            with connect() as conn:
+                conn.execute(
+                    """INSERT INTO youtube_playlist_items
+                       (id,playlist_id,content_item_id,youtube_video_id,position,status,created_at,updated_at)
+                       VALUES(?,?,?,?,?,'added',?,?)
+                       ON CONFLICT(playlist_id,content_item_id) DO UPDATE SET
+                       youtube_video_id=excluded.youtube_video_id,position=excluded.position,
+                       status='added',error=NULL,updated_at=excluded.updated_at""",
+                    (str(uuid.uuid4()), playlist_id, content_id, item["external_id"], position, now, now),
+                )
+        with connect() as conn:
+            conn.execute(
+                "UPDATE youtube_playlists SET status='published',error=NULL,updated_at=datetime('now') WHERE id=?",
+                (playlist_id,),
+            )
+        return {"playlist_id": playlist_id, "youtube_playlist_id": youtube_playlist_id, "status": "published", "item_count": len(content_ids)}
 
     async def publish_youtube(self, job):
         if self.publisher is None:

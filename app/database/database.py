@@ -188,6 +188,20 @@ CREATE TABLE IF NOT EXISTS compilations (
  id TEXT PRIMARY KEY, title TEXT NOT NULL, output_path TEXT NOT NULL, duration_seconds REAL, status TEXT NOT NULL,
  metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS youtube_playlists (
+ id TEXT PRIMARY KEY, youtube_playlist_id TEXT UNIQUE, title TEXT NOT NULL,
+ description TEXT NOT NULL DEFAULT '', privacy_status TEXT NOT NULL DEFAULT 'private',
+ status TEXT NOT NULL, content_ids_json TEXT NOT NULL, error TEXT,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS youtube_playlist_items (
+ id TEXT PRIMARY KEY, playlist_id TEXT NOT NULL REFERENCES youtube_playlists(id) ON DELETE CASCADE,
+ content_item_id TEXT NOT NULL REFERENCES content_items(id), youtube_video_id TEXT NOT NULL,
+ position INTEGER NOT NULL, status TEXT NOT NULL, error TEXT,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ UNIQUE(playlist_id, content_item_id), UNIQUE(playlist_id, youtube_video_id)
+);
+CREATE INDEX IF NOT EXISTS idx_youtube_playlist_items_playlist ON youtube_playlist_items(playlist_id, position);
 """
 
 

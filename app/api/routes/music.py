@@ -135,6 +135,74 @@ async def compile_music(request: MusicCompilationRequest, _auth=Depends(require_
     return {"ok": True, "job_id": job_id, "source_count": len(request.content_ids)}
 
 
+
+class YouTubePlaylistRequest(BaseModel):
+    content_ids: list[str] = Field(min_length=1, max_length=50)
+    title: str = Field(min_length=1, max_length=150)
+    description: str = Field(default="", max_length=5000)
+    privacy_status: str = Field(default="private", pattern="^(private|unlisted|public)$")
+
+
+@router.post("/playlists", status_code=202)
+async def create_youtube_playlist(request: YouTubePlaylistRequest, _auth=Depends(require_api_key)):
+    if len(set(request.content_ids)) != len(request.content_ids):
+        raise HTTPException(status_code=422, detail="content_ids must be unique")
+    placeholders = ",".join("?" for _ in request.content_ids)
+    with connect() as conn:
+        rows = conn.execute(
+            f"""SELECT c.id, p.external_id, p.status
+                FROM content_items c
+                JOIN publications p ON p.content_item_id=c.id AND p.platform='youtube'
+                WHERE c.id IN ({placeholders})""",
+            request.content_ids,
+        ).fetchall()
+    published = {row["id"]: row for row in rows if row["status"] == "published" and row["external_id"]}
+    missing = [content_id for content_id in request.content_ids if content_id not in published]
+    if missing:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "Every playlist item must already be published on YouTube", "content_ids": missing},
+        )
+    import uuid
+    from datetime import datetime, timezone
+    playlist_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    with connect() as conn:
+        conn.execute(
+            """INSERT INTO youtube_playlists
+               (id,title,description,privacy_status,status,content_ids_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            (playlist_id, request.title, request.description, request.privacy_status,
+             "queued", json.dumps(request.content_ids), now, now),
+        )
+    job_id = JobQueue().enqueue(
+        "create_youtube_playlist", {"playlist_id": playlist_id},
+        priority=60, idempotency_key=f"youtube-playlist:{playlist_id}", compute_class="light",
+    )
+    return {"ok": True, "playlist_id": playlist_id, "job_id": job_id, "item_count": len(request.content_ids)}
+
+
+@router.get("/playlists")
+async def list_youtube_playlists(limit: int = Query(default=50, ge=1, le=200), _auth=Depends(require_api_key)):
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM youtube_playlists ORDER BY created_at DESC LIMIT ?", (limit,)
+        ).fetchall()
+        playlists = []
+        for row in rows:
+            item = dict(row)
+            item["content_ids"] = json.loads(item.pop("content_ids_json") or "[]")
+            item["items"] = [
+                dict(entry) for entry in conn.execute(
+                    """SELECT content_item_id,youtube_video_id,position,status,error
+                       FROM youtube_playlist_items WHERE playlist_id=? ORDER BY position""",
+                    (row["id"],),
+                ).fetchall()
+            ]
+            playlists.append(item)
+    return {"playlists": playlists}
+
+
 @router.get("/compilations")
 async def list_compilations(limit: int = Query(default=50, ge=1, le=200), _auth=Depends(require_api_key)):
     with connect() as conn:

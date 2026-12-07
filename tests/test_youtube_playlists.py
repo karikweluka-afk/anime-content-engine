@@ -1,0 +1,79 @@
+import pytest
+
+from app.youtube.uploader import YouTubeResumableUploader
+
+
+class FakeResponse:
+    def __init__(self, data=None, status_code=200, text=""):
+        self._data = data or {}
+        self.status_code = status_code
+        self.text = text
+
+    def json(self):
+        return self._data
+
+
+@pytest.mark.asyncio
+async def test_add_video_to_playlist_is_idempotent_when_video_exists(monkeypatch):
+    class OAuth:
+        async def access_token(self):
+            return "token"
+
+    uploader = YouTubeResumableUploader(oauth=OAuth())
+    async def existing(_playlist_id):
+        return {"video-1"}
+    async def unexpected(*args, **kwargs):
+        raise AssertionError("must not POST a duplicate playlist item")
+    monkeypatch.setattr(uploader, "list_playlist_video_ids", existing)
+    monkeypatch.setattr(uploader, "_playlist_request", unexpected)
+
+    result = await uploader.add_video_to_playlist("playlist-1", "video-1", 0)
+    assert result == {"video_id": "video-1", "already_present": True}
+
+
+@pytest.mark.asyncio
+async def test_add_video_to_playlist_posts_expected_resource(monkeypatch):
+    class OAuth:
+        async def access_token(self):
+            return "token"
+
+    uploader = YouTubeResumableUploader(oauth=OAuth())
+    seen = {}
+    async def existing(_playlist_id):
+        return set()
+    async def request(method, url, **kwargs):
+        seen.update({"method": method, "url": url, **kwargs})
+        return FakeResponse({"id": "playlist-item-1"})
+    monkeypatch.setattr(uploader, "list_playlist_video_ids", existing)
+    monkeypatch.setattr(uploader, "_playlist_request", request)
+
+    result = await uploader.add_video_to_playlist("playlist-1", "video-1", 3)
+    assert result["id"] == "playlist-item-1"
+    assert seen["method"] == "POST"
+    assert seen["params"] == {"part": "snippet"}
+    assert seen["json"]["snippet"]["playlistId"] == "playlist-1"
+    assert seen["json"]["snippet"]["position"] == 3
+    assert seen["json"]["snippet"]["resourceId"] == {
+        "kind": "youtube#video", "videoId": "video-1"
+    }
+
+
+@pytest.mark.asyncio
+async def test_create_playlist_persists_youtube_id(monkeypatch):
+    class OAuth:
+        async def access_token(self):
+            return "token"
+
+    uploader = YouTubeResumableUploader(oauth=OAuth())
+    seen = {}
+    async def request(method, url, **kwargs):
+        seen.update({"method": method, "url": url, **kwargs})
+        return FakeResponse({"id": "PL123"})
+    monkeypatch.setattr(uploader, "_playlist_request", request)
+
+    result = await uploader.create_playlist("Mix", "Description", "unlisted")
+    assert result == "PL123"
+    assert seen["method"] == "POST"
+    assert seen["params"] == {"part": "snippet,status"}
+    assert seen["json"]["snippet"]["title"] == "Mix"
+    assert seen["json"]["status"]["privacyStatus"] == "unlisted"
