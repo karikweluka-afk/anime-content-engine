@@ -334,7 +334,7 @@ class Workflow:
 
     async def compile_monthly_music_mix(self, job):
         """Create one monthly compilation per genre from the most-viewed published tracks."""
-        from app.content.music_genres import GENRES, normalize_genre
+        from app.content.music_genres import GENRES, normalize_genre, classify_profile_genre
         payload = job.get("payload", {})
         genre = normalize_genre(payload.get("genre"))
         target_seconds = int(payload.get("target_seconds") or os.getenv("MUSIC_MIX_TARGET_SECONDS", "1800"))
@@ -373,7 +373,10 @@ class Workflow:
         for row in rows:
             meta = json.loads(row["metadata_json"] or "{}")
             music = meta.get("music") or {}
-            row_genre = meta.get("genre") or music.get("genre")
+            row_genre = meta.get("genre") or music.get("genre") or classify_profile_genre(
+                music.get("tags"), music.get("emotional_state"), music.get("personality"),
+                music.get("story"), music.get("musical_direction"),
+            )
             views = views_by_video.get(str(row["youtube_video_id"]), 0.0)
             if row_genre == genre and views > 0 and Path(row["video_path"]).is_file():
                 eligible.append({**dict(row), "period_views": views})
