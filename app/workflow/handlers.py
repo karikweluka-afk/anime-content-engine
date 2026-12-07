@@ -2,8 +2,8 @@
 import uuid
 import hashlib
 import json
-import hashlib
 import os
+import time
 from app.database.database import connect, PROJECT_ROOT
 from app.content.planner import ContentPlanner
 from app.content.intelligence import ContentIntelligence
@@ -64,6 +64,9 @@ class Workflow:
         self.analytics_store = analytics_store or AnalyticsStore()
         self.music = MusicPipeline(router)
         self.publish_gate = PublishGate()
+        self._music_view_count_cache_key = None
+        self._music_view_count_cache_at = 0.0
+        self._music_view_count_cache = {}
 
     def register(self, worker):
         worker.register("plan_content", self.plan_content)
@@ -298,10 +301,10 @@ class Workflow:
         meta=json.loads(item["metadata_json"] or "{}")
         m=meta.get("music") or {}
         profile=CharacterProfile(m["character"],m["anime"],m.get("personality",""),m.get("story",""),m.get("relationships",""),m.get("emotional_state",""),m.get("aesthetic",""),m.get("musical_direction",""),tags=m.get("tags") or [])
-        from app.content.music_genres import classify_profile_genre
-        music_genre = classify_profile_genre(
+        from app.content.music_genres import classify_profile_genres
+        music_genres = classify_profile_genres(
             profile.tags, profile.emotional_state, profile.personality, profile.story,
-            profile.musical_direction,
+            profile.musical_direction, profile.aesthetic,
         )
         music_providers = []
         registry = getattr(self.router, "registry", None)
@@ -324,7 +327,7 @@ class Workflow:
         if not qa["ok"]:
             exc=RuntimeError("Long-form music QA failed: "+"; ".join(qa["errors"])); exc.retryable=False; raise exc
         with connect() as conn:
-            meta.update({"lyrics":lyrics,"music_result":result,"music_mode":"instrumental_procedural" if procedural_primary else "provider_generated","genre":music_genre,"tags":profile.tags,"thumbnail":image,"video":video,
+            meta.update({"lyrics":lyrics,"music_result":result,"music_mode":"instrumental_procedural" if procedural_primary else "provider_generated","genre":music_genres[0],"genres":music_genres,"tags":profile.tags,"thumbnail":image,"video":video,
                          "copyright_status":"unverified","copyright_scan_status":"requires_review","third_party_content":True,"third_party_rights_cleared":False,
                          "policy_status":"pass","audience_classification":"not_made_for_kids","spam_risk":False,"deceptive_risk":False,"human_review_required":True,
                          "ai_disclosure_required":False})
@@ -334,7 +337,7 @@ class Workflow:
 
     async def compile_monthly_music_mix(self, job):
         """Create one monthly compilation per genre from the most-viewed published tracks."""
-        from app.content.music_genres import GENRES, normalize_genre, classify_profile_genre
+        from app.content.music_genres import GENRES, normalize_genre, classify_profile_genres
         payload = job.get("payload", {})
         genre = normalize_genre(payload.get("genre"))
         target_seconds = int(payload.get("target_seconds") or os.getenv("MUSIC_MIX_TARGET_SECONDS", "1800"))
@@ -358,29 +361,71 @@ class Workflow:
                    WHERE c.type='music_longform' AND c.status IN ('ready_to_publish','published')""",
             ).fetchall()
         published_video_ids = [str(row["youtube_video_id"]) for row in rows]
-        views_by_video = {}
-        # Query only published music IDs, in batches of 50, so other channel
-        # uploads cannot crowd these tracks out of the YouTube API result limit.
-        for offset in range(0, len(published_video_ids), 50):
-            batch = published_video_ids[offset:offset + 50]
-            stats_rows = await self.analytics_client.query_video_view_counts(batch)
-            views_by_video.update({
-                str(row.get("video")): float(row.get("views") or 0)
-                for row in stats_rows if row.get("video")
-            })
+        # All genre jobs in this worker share the same public-view snapshot.
+        # Without this cache, a 39-category schedule would repeat identical
+        # videos.list requests once per genre and burn API quota unnecessarily.
+        cache_key = tuple(sorted(published_video_ids))
+        cache_ttl = max(60, int(os.getenv("MUSIC_VIEW_COUNT_CACHE_SECONDS", "21600")))
+        now_monotonic = time.monotonic()
+        if (
+            cache_key
+            and cache_key == self._music_view_count_cache_key
+            and now_monotonic - self._music_view_count_cache_at < cache_ttl
+        ):
+            views_by_video = dict(self._music_view_count_cache)
+        else:
+            views_by_video = {}
+            # Query only published music IDs, in batches of 50, so other channel
+            # uploads cannot crowd these tracks out of the YouTube API result limit.
+            for offset in range(0, len(published_video_ids), 50):
+                batch = published_video_ids[offset:offset + 50]
+                stats_rows = await self.analytics_client.query_video_view_counts(batch)
+                views_by_video.update({
+                    str(row.get("video")): float(row.get("views") or 0)
+                    for row in stats_rows if row.get("video")
+                })
+            if cache_key:
+                self._music_view_count_cache_key = cache_key
+                self._music_view_count_cache_at = now_monotonic
+                self._music_view_count_cache = dict(views_by_video)
 
         eligible = []
         for row in rows:
             meta = json.loads(row["metadata_json"] or "{}")
             music = meta.get("music") or {}
-            row_genre = meta.get("genre") or music.get("genre") or classify_profile_genre(
-                music.get("tags"), music.get("emotional_state"), music.get("personality"),
-                music.get("story"), music.get("musical_direction"),
-            )
-            views = views_by_video.get(str(row["youtube_video_id"]), 0.0)
-            if row_genre == genre and views > 0 and Path(row["video_path"]).is_file():
-                eligible.append({**dict(row), "period_views": views})
-        eligible.sort(key=lambda item: (-item["period_views"], item["id"]))
+            stored_genres = meta.get("genres") or music.get("genres")
+            try:
+                if stored_genres:
+                    if isinstance(stored_genres, str):
+                        stored_genres = [stored_genres]
+                    row_genres = {normalize_genre(value) for value in stored_genres}
+                else:
+                    # Older releases stored only one primary genre. Reclassify
+                    # their saved profile fields to add strong secondary tags,
+                    # while preserving the original primary category.
+                    row_genres = set()
+                    legacy_genre = meta.get("genre") or music.get("genre")
+                    if legacy_genre:
+                        try:
+                            row_genres.add(normalize_genre(legacy_genre))
+                        except ValueError:
+                            pass
+                    inferred_genres = classify_profile_genres(
+                        music.get("tags"), music.get("emotional_state"), music.get("personality"),
+                        music.get("story"), music.get("musical_direction"), music.get("aesthetic"),
+                    )
+                    if inferred_genres != ["other"] or not row_genres:
+                        row_genres.update(inferred_genres)
+            except ValueError:
+                # An invalid explicit category is not silently misfiled.
+                continue
+            video_id = str(row["youtube_video_id"])
+            views = views_by_video.get(video_id, 0.0)
+            # Zero-view releases are still valid candidates. Only omit a video
+            # when the statistics response did not contain its ID at all.
+            if genre in row_genres and video_id in views_by_video and Path(row["video_path"]).is_file():
+                eligible.append({**dict(row), "lifetime_views": views})
+        eligible.sort(key=lambda item: (-item["lifetime_views"], item["id"]))
         selected = []
         duration_total = 0.0
         for item in eligible[:50]:
@@ -416,13 +461,13 @@ class Workflow:
                 "description": description,
                 "genre": genre,
                 "mix_month": month,
-                "selected_view_counts": {item["id"]: item["period_views"] for item in selected},
+                "selected_view_counts": {item["id"]: item["lifetime_views"] for item in selected},
                 "target_seconds": target_seconds,
             }
         })
         return {**result, "status": result.get("status", "created"), "genre": genre,
                 "month": month, "selected_tracks": len(ids),
-                "selection": [{"content_id": x["id"], "views": x["period_views"]} for x in selected]}
+                "selection": [{"content_id": x["id"], "views": x["lifetime_views"]} for x in selected]}
 
     async def compile_music(self, job):
         payload = job.get("payload", {})

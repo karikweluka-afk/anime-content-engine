@@ -1,9 +1,11 @@
 import asyncio
 import os
 import signal
+
 from app.database.database import initialize
 from app.runtime.build import build_worker
 from app.scheduler.scheduler import Scheduler
+
 
 async def main():
     initialize()
@@ -20,18 +22,16 @@ async def main():
     scheduler.register_interval('content-planner', 'plan_content', {'limit': 20}, int(os.getenv('PLANNER_POLL_SECONDS', '1800')), priority=85)
     if os.getenv("MUSIC_ENABLED", "0") == "1":
         scheduler.register_interval('music-planner', 'plan_music', {'limit': int(os.getenv('MUSIC_BATCH_LIMIT', '3')), 'force': os.getenv('MUSIC_REPEAT_RELEASES', '0') == '1'}, int(os.getenv('MUSIC_POLL_SECONDS', '86400')), priority=70)
-    # Mixes are built from already-published catalogue entries, so they remain
-    # schedulable even when creation of new tracks is paused.
+
+    # Monthly mixes use already-published tracks; they do not require new
+    # music generation to be enabled. Normalize aliases and de-duplicate jobs.
     if channel_id and oauth_ready:
-        from app.content.music_genres import GENRES
-        configured_genres = [
-            item.strip().lower().replace("-", "_")
-            for item in os.getenv("MUSIC_MIX_GENRES", ",".join(GENRES)).split(",")
-            if item.strip()
-        ]
+        from app.content.music_genres import GENRES, normalize_genre
+        raw_genres = os.getenv("MUSIC_MIX_GENRES", ",".join(GENRES)).split(",")
+        configured_genres = list(dict.fromkeys(
+            normalize_genre(item) for item in raw_genres if item.strip()
+        ))
         for genre in configured_genres:
-            if genre not in GENRES:
-                raise ValueError(f"Unsupported MUSIC_MIX_GENRES entry: {genre}")
             scheduler.register_monthly(
                 f"monthly-music-mix-{genre}", "compile_monthly_music_mix",
                 {"genre": genre, "channel_id": channel_id,
@@ -68,6 +68,7 @@ async def main():
             await task
         except asyncio.CancelledError:
             pass
+
 
 if __name__ == '__main__':
     asyncio.run(main())
