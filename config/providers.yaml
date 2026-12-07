@@ -114,3 +114,15 @@ providers:
     metadata:
       pool_priority: 100
     capacity: {}
+
+  # Local, quota-free fallback. Voice is synthetic/formant-based and less natural
+  # than hosted neural TTS; it is used only after higher-priority providers.
+  - id: espeak-local
+    kind: tts
+    adapter: espeak
+    capabilities: [speech_synthesis]
+    license_status: commercial_ok
+    enabled: true
+    metadata:
+      pool_priority: 100
+    capacity: {}
