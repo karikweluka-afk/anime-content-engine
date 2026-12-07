@@ -230,3 +230,8 @@ The Oracle installer installs `espeak-ng`; Pillow is installed from `requirement
 ## Free text-generation route
 
 The configured `openrouter-gemma4-free` provider pins `google/gemma-4-26b-a4b-it:free`, rather than the changing `openrouter/free` model pool. Gemma 4 is published under Apache-2.0; OpenRouter currently lists this exact model variant at zero token price. The free endpoint is rate-limited (currently 20 requests/minute and 50 requests/day before the account has purchased credits), so treat the quota as a ceiling, not a guaranteed service level. The generic `openrouter-free`, Gemini, and Groq entries remain `requires_review` because their model/provider terms or free-tier data policies depend on the selected endpoint. Review the exact model and provider terms before enabling them as commercial fallbacks.
+
+
+## Long-form music inference requirement
+
+Long-form vocal music currently uses the ACE-Step adapter. It expects an ACE-Step API server at `ACESTEP_BASE_URL` (default `http://127.0.0.1:8001`); the environment value overrides the YAML default so a separately hosted GPU endpoint can be used. The Oracle Always Free micro instance is a controller/worker host, not a practical GPU music-inference machine. Do not expect vocal-song jobs to complete until a compatible ACE-Step inference endpoint is online and its model/output licensing has been reviewed. The local TTS and procedural-image fallbacks do not replace a vocal music model.
