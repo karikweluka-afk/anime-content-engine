@@ -414,7 +414,8 @@ class Workflow:
                         music.get("tags"), music.get("emotional_state"), music.get("personality"),
                         music.get("story"), music.get("musical_direction"), music.get("aesthetic"),
                     )
-                    row_genres.update(inferred_genres)
+                    if inferred_genres != ["other"] or not row_genres:
+                        row_genres.update(inferred_genres)
             except ValueError:
                 # An invalid explicit category is not silently misfiled.
                 continue
