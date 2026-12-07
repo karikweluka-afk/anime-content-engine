@@ -10,6 +10,7 @@ providers:
       api_key_env: GEMINI_API_KEY
       model: gemini-3.6-flash
       pool_priority: 10
+      cost_tier: paid
     capacity: {}
 
   # Groq exposes an OpenAI-compatible API. The actual limits are read from
@@ -79,6 +80,7 @@ providers:
     metadata:
       api_key_env: BRAVE_SEARCH_API_KEY
       pool_priority: 10
+      cost_tier: paid
     capacity: {}
 
   - id: elevenlabs
