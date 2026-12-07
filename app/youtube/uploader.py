@@ -11,6 +11,11 @@ class UploadOutcomeUnknown(RuntimeError):
     retryable = False
 
 
+class PlaylistMutationOutcomeUnknown(RuntimeError):
+    outcome_unknown = True
+    retryable = False
+
+
 class YouTubeResumableUploader:
     """Official YouTube resumable uploader with chunked transfer and retry."""
     INIT_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
@@ -101,11 +106,6 @@ class YouTubeResumableUploader:
                 return {"video_id": video_id, "already_present": True}
             raise RuntimeError(f"YouTube playlist item insert failed: {response.status_code} {response.text[:1000]}")
         return response.json()
-
-
-class PlaylistMutationOutcomeUnknown(RuntimeError):
-    outcome_unknown = True
-    retryable = False
 
 
     async def publish(self, video_path, metadata):
