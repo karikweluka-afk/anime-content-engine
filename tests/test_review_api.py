@@ -196,9 +196,9 @@ def test_ambiguous_publication_can_be_reconciled_as_uploaded(client):
             "SELECT status,metadata_json FROM content_items WHERE id='review-1'"
         ).fetchone()
     assert publication["status"] == "published"
-    assert publication["external_id"] == "verified-video-id"
+    assert publication["external_id"] == "dQw4w9WgXcQ"
     assert item["status"] == "published"
-    assert json.loads(item["metadata_json"])["youtube_video_id"] == "verified-video-id"
+    assert json.loads(item["metadata_json"])["youtube_video_id"] == "dQw4w9WgXcQ"
 
 
 def test_ambiguous_publication_can_be_retried_only_after_approval(client, tmp_path):
