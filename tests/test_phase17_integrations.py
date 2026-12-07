@@ -182,6 +182,26 @@ async def test_durable_workflow_chains_release_to_publish(tmp_path, monkeypatch)
             break
         await handlers[job["type"]](job)
         q.complete(job["id"])
+
+    # The production pipeline must stop at human review. Only an explicit
+    # approval creates the YouTube publication job.
+    from app.api.routes.review import ReviewDecision, decide_review
+    await decide_review(
+        ids[0],
+        ReviewDecision(
+            decision="approve",
+            reviewer="integration-test",
+            rights_status="original",
+            rights_evidence="The test fixture contains original commentary and synthetic media only.",
+            audience_classification="not_made_for_kids",
+        ),
+        _auth=None,
+    )
+    publish_job = q.claim(300)
+    assert publish_job and publish_job["type"] == "publish_youtube"
+    await handlers["publish_youtube"](publish_job)
+    q.complete(publish_job["id"])
+
     with __import__("app.database.database", fromlist=["connect"]).connect() as conn:
         row = conn.execute("select status from content_items where id=?", (ids[0],)).fetchone()
         assert row["status"] == "published"
