@@ -71,13 +71,18 @@ def _contains_term(text, term):
     return re.search(pattern, text) is not None
 
 
-def classify_profile_genre(tags=None, emotional_state="", personality="", story="", musical_direction="", aesthetic=""):
-    """Honor explicit genre tags; otherwise score profile fields deterministically."""
+def classify_profile_genres(tags=None, emotional_state="", personality="", story="", musical_direction="", aesthetic=""):
+    """Return all well-supported categories; explicit genre tags take precedence."""
     tags = tags or []
+    explicit = []
     for tag in tags:
         raw = str(tag).strip().lower()
         if raw.startswith("genre:"):
-            return normalize_genre(raw.split(":", 1)[1])
+            genre = normalize_genre(raw.split(":", 1)[1])
+            if genre != "other" and genre not in explicit:
+                explicit.append(genre)
+    if explicit:
+        return explicit
 
     fields = [
         (str(" ".join(str(x) for x in tags)), 3),
@@ -91,11 +96,22 @@ def classify_profile_genre(tags=None, emotional_state="", personality="", story=
     for text, weight in fields:
         lowered = text.lower()
         for genre, spec in GENRES.items():
-            if genre == "other":
-                continue
-            scores[genre] += weight * sum(1 for term in spec["terms"] if _contains_term(lowered, term))
+            if genre != "other":
+                scores[genre] += weight * sum(1 for term in spec["terms"] if _contains_term(lowered, term))
     best_score = max(scores.values(), default=0)
     if best_score <= 0:
-        return "other"
-    # Deterministic tie-break: higher score, then canonical taxonomy order.
-    return next(genre for genre in scores if scores[genre] == best_score)
+        return ["other"]
+    # Keep close, meaningful secondary categories (e.g. sad + phonk), but
+    # discard weak incidental word matches. Stable taxonomy order breaks ties.
+    threshold = max(2, best_score * 0.7)
+    return [
+        genre for genre, score in sorted(scores.items(), key=lambda item: (-item[1], list(scores).index(item[0])))
+        if score >= threshold
+    ]
+
+
+def classify_profile_genre(tags=None, emotional_state="", personality="", story="", musical_direction="", aesthetic=""):
+    """Return the primary category for legacy callers."""
+    return classify_profile_genres(
+        tags, emotional_state, personality, story, musical_direction, aesthetic
+    )[0]
