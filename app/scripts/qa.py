@@ -18,11 +18,12 @@ def _valid_ids(values, allowed):
     return all(v in allowed for v in values)
 
 
-def validate_script(narration: str, target_seconds=50, *, claims=None, source_ids=None, fact_ids=None):
+def validate_script(narration: str, target_seconds=50, *, claims=None, source_ids=None, fact_ids=None, source_texts=None):
     issues = []
     seconds = estimate_seconds(narration)
     source_ids = set(source_ids or [])
     fact_ids = set(fact_ids or [])
+    source_texts = source_texts or {}
 
     if not narration.strip():
         issues.append("empty narration")
@@ -44,6 +45,12 @@ def validate_script(narration: str, target_seconds=50, *, claims=None, source_id
     if claims is not None:
         if not claims:
             issues.append("no claim-level evidence map")
+        sentences = [part.strip() for part in re.split(r"(?<=[.!?])\\s+", narration.strip()) if part.strip()]
+        normalize = lambda value: re.sub(r"[^a-z0-9]+", " ", str(value or "").lower()).strip()
+        claim_texts = [normalize(claim.get("text", "")) for claim in claims]
+        sentence_texts = [normalize(sentence) for sentence in sentences]
+        if len(claims) != len(sentences) or sorted(claim_texts) != sorted(sentence_texts):
+            issues.append("claim map does not cover every narration sentence exactly once")
         for i, claim in enumerate(claims):
             if not claim.get("text", "").strip():
                 issues.append(f"claim {i+1} has no text")
@@ -55,6 +62,22 @@ def validate_script(narration: str, target_seconds=50, *, claims=None, source_id
                 issues.append(f"claim {i+1} references an unknown source")
             if not _valid_ids(fids, fact_ids):
                 issues.append(f"claim {i+1} references an unknown fact")
+            evidence = claim.get("evidence") or []
+            if not evidence:
+                issues.append(f"claim {i+1} has no exact source quotation")
+            for evidence_item in evidence:
+                evidence_source = evidence_item.get("source_id")
+                quote = evidence_item.get("quote")
+                if evidence_source not in source_ids:
+                    issues.append(f"claim {i+1} evidence references an unknown source")
+                    continue
+                if evidence_source not in sids:
+                    issues.append(f"claim {i+1} evidence source is missing from source_ids")
+                if not isinstance(quote, str) or len(quote.strip()) < 8:
+                    issues.append(f"claim {i+1} has an invalid evidence quotation")
+                    continue
+                if quote.strip().lower() not in str(source_texts.get(evidence_source, "")).lower():
+                    issues.append(f"claim {i+1} quotation is not present in its cited source")
 
     score = max(0.0, 1.0 - 0.15 * len(issues))
     return QAResult(not issues, issues, score)

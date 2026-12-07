@@ -48,11 +48,20 @@ def _deterministic_fallback(brief, package):
     source_ids = [s["id"] for s in sources]
     claims = []
     for fact in facts[:6]:
-        claims.append({"text": f"{fact['subject']} {fact['predicate']} {fact['object']}.", "source_ids": [fact.get("source_id")] if fact.get("source_id") else [], "fact_ids": [fact.get("id")] if fact.get("id") else []})
-    if not claims:
-        for source in sources[:3]:
-            title = source.get("title") or brief.topic
-            claims.append({"text": f"{title} reports developments in this release.", "source_ids": [source["id"]], "fact_ids": []})
+        evidence = [
+            {"source_id": item.get("source_id"), "quote": item.get("quote")}
+            for item in (fact.get("evidence") or [])
+            if item.get("source_id") and item.get("quote")
+        ]
+        source_ids = sorted({item["source_id"] for item in evidence})
+        if not evidence:
+            continue
+        claims.append({
+            "text": f"{fact['subject']} {fact['predicate']} {fact['object']}.",
+            "source_ids": source_ids,
+            "fact_ids": [fact.get("id")] if fact.get("id") else [],
+            "evidence": evidence,
+        })
     narration = " ".join(c["text"] for c in claims)
     if not narration:
         narration = f"The latest release of {brief.topic} has been published."
@@ -110,8 +119,8 @@ async def generate_script(job, router: ResourceRouter):
         # production evidence gate is responsible for rejecting such drafts.
         qa = validate_script(parsed.get("narration", ""), brief.target_seconds)
     else:
-        qa = validate_script(parsed.get("narration", ""), brief.target_seconds, claims=claims, source_ids=allowed_sources, fact_ids=allowed_facts)
-    evidence_complete = bool(claims) and all((c.get("source_ids") or c.get("fact_ids")) for c in claims)
+        qa = validate_script(parsed.get("narration", ""), brief.target_seconds, claims=claims, source_ids=allowed_sources, fact_ids=allowed_facts, source_texts={s["id"]: s.get("raw_text", "") for s in sources})
+    evidence_complete = bool(claims) and not parsed.get("legacy_unstructured", False) and all((c.get("source_ids") or c.get("fact_ids")) and c.get("evidence") for c in claims)
     if not qa.approved:
         raise RuntimeError("Script QA failed: " + "; ".join(qa.issues))
     return {

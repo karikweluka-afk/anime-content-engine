@@ -70,10 +70,9 @@ def test_fact_extractor_rejects_unknown_sources_and_invalid_quotes():
     event = {"id":"e1","series_title":"One Piece","event_type":"chapter","number":1,"metadata_json":"{}"}
     sources = [{"id":"s1","title":"Report","url":"https://example.test","raw_text":"Luffy reaches Egghead.","metadata_json":{}}]
     facts = asyncio.run(extractor.extract(event, sources))
-    assert len(facts) == 2
+    assert len(facts) == 1
     assert facts[0].source_ids == ["s1"]
     assert facts[0].quote == "Luffy reaches Egghead"
-    assert facts[1].quote is None
 
 
 def test_fact_crosscheck_persists_conflict_and_support():
