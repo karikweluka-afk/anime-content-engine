@@ -108,6 +108,20 @@ class YouTubeResumableUploader:
             if video_id in await self.list_playlist_video_ids(playlist_id):
                 return {"video_id": video_id, "already_present": True}
             raise PlaylistMutationOutcomeUnknown(f"Adding video {video_id} has an unknown outcome: HTTP {response.status_code}")
+        if response.status_code == 400 and "manualSortRequired" in response.text:
+            # A playlist can be configured for non-manual ordering. Retry once
+            # without an explicit position; the API will append the item.
+            try:
+                response = await self._playlist_request(
+                    "POST", "https://www.googleapis.com/youtube/v3/playlistItems",
+                    token=token, params={"part": "snippet"},
+                    json={"snippet": {"playlistId": playlist_id,
+                                      "resourceId": {"kind": "youtube#video", "videoId": video_id}}},
+                )
+            except TransportError as exc:
+                if video_id in await self.list_playlist_video_ids(playlist_id):
+                    return {"video_id": video_id, "already_present": True}
+                raise PlaylistMutationOutcomeUnknown(f"Adding video {video_id} has an unknown outcome") from exc
         if response.status_code >= 400:
             if video_id in await self.list_playlist_video_ids(playlist_id):
                 return {"video_id": video_id, "already_present": True}

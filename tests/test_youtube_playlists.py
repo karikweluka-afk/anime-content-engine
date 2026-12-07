@@ -317,3 +317,27 @@ async def test_workflow_marks_definitive_playlist_creation_failure():
         ).fetchone()
     assert row["status"] == "failed"
     assert "insufficient permissions" in row["error"]
+
+
+@pytest.mark.asyncio
+async def test_playlist_item_insert_retries_without_position_for_non_manual_playlist(monkeypatch):
+    class OAuth:
+        async def access_token(self):
+            return "token"
+
+    uploader = YouTubeResumableUploader(oauth=OAuth())
+    seen = []
+    async def existing(_playlist_id):
+        return set()
+    async def request(method, url, **kwargs):
+        seen.append(kwargs["json"])
+        if len(seen) == 1:
+            return FakeResponse(status_code=400, text='{"error":{"errors":[{"reason":"manualSortRequired"}]}}')
+        return FakeResponse({"id": "playlist-item-appended"})
+    monkeypatch.setattr(uploader, "list_playlist_video_ids", existing)
+    monkeypatch.setattr(uploader, "_playlist_request", request)
+
+    result = await uploader.add_video_to_playlist("playlist-1", "video-1", 4)
+    assert result["id"] == "playlist-item-appended"
+    assert seen[0]["snippet"]["position"] == 4
+    assert "position" not in seen[1]["snippet"]
