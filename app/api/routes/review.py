@@ -88,6 +88,7 @@ async def decide_review(
 ):
     now = datetime.now(timezone.utc).isoformat()
     with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT * FROM content_items WHERE id=?",
             (content_id,),
