@@ -80,7 +80,16 @@ class ElevenMusicAdapter(ProviderAdapter):
             chunks.append({
                 "text": f"{label}\n{text}",
                 "duration_ms": duration_ms,
-                "positive_styles": [str(prompt)[:800], "clear rap vocals, intelligible original lyrics"],
+                "positive_styles": [
+                    str(prompt)[:800],
+                    "dark underground rap and phonk-trap production",
+                    "distorted 808 sub-bass",
+                    "hard-hitting trap drums around 130 BPM",
+                    "cinematic choir layers and ominous bells",
+                    "aggressive but intelligible rap vocals",
+                    "dark, tense, emotionally driven atmosphere",
+                    "original melodic motifs and polished modern mix",
+                ],
                 "negative_styles": ["imitating a named recording artist", "interpolating copyrighted songs"],
                 "context_adherence": "high",
             })
