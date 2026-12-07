@@ -89,6 +89,12 @@ Script generation now requests structured JSON containing the narration plus a c
 
 The database persists script revisions, source IDs, claim mappings, angle, spoiler level, QA issues, and individual claim rows so a restart does not lose editorial provenance.
 
+## Current content planning and monthly music automation
+
+Every eligible anime/manga release now produces its full episode/chapter recap. When source evidence supports a distinct high-value angle (fight, character focus, revelation, power-up, death or lore), the planner also creates a separate focused Short. Both outputs share the same source event and evidence package, but have independent scripts, production state and publication review. Planning is deterministic and idempotent.
+
+Monthly genre jobs rank published music by lifetime public YouTube views and compile distinct tracks only. They also queue a companion YouTube playlist from the same ranked selection. Companion playlists default to **private**; set `MUSIC_MONTHLY_PLAYLIST_PRIVACY` to `unlisted` or `public` only when that publication behavior is intended. Playlist creation is idempotent and can proceed when a genre has enough tracks for a playlist but not enough runtime for a 30-minute video mix.
+
 ## Phase 26 — long-form music system
 
 The long-form side now has its own persistent pipeline instead of being a placeholder around the Shorts renderer.

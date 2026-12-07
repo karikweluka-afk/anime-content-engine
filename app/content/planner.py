@@ -126,28 +126,48 @@ class ContentPlanner:
             intelligence = event["intelligence"]
             self.intelligence.persist(intelligence)
             angle = intelligence["primary_angle"]
+            # Always preserve the complete chapter/episode recap. When the
+            # evidence supports a focused angle, create a second independent
+            # Short for that moment (fight, character, revelation, etc.).
+            recap_type = "episode_summary" if medium == "anime" else "chapter_summary"
+            item_types = [recap_type]
             if angle in {"revelation", "fight", "power_up", "death", "character", "lore"}:
-                item_type = "big_moment"
-            else:
-                item_type = "episode_summary" if medium == "anime" else "chapter_summary"
-            with connect() as conn:
-                exists = conn.execute(
-                    "select 1 from content_items where source_event_id=? and type=?",
-                    (event["id"], item_type),
-                ).fetchone()
-                if exists:
-                    continue
-                item_id = str(uuid.uuid4())
-                item_meta = dict(meta)
-                item_meta["feedback"] = event["feedback"]
-                item_meta["feedback_priority"] = event["priority"]
-                item_meta["exploration"] = bool(event["feedback"]["exploration"])
-                item_meta["content_intelligence"] = intelligence
-                conn.execute(
-                    """insert into content_items
-                    (id,type,title,status,priority,source_event_id,spoiler_level,metadata_json,created_at,updated_at)
-                    values (?,?,?,?,?,?,?,?,datetime('now'),datetime('now'))""",
-                    (item_id, item_type, event["title"], "planned", event["priority"], event["id"], int(intelligence["spoiler_level"]), json.dumps(item_meta, sort_keys=True)),
-                )
-                created.append(item_id)
+                item_types.append("big_moment")
+            for item_type in item_types:
+                with connect() as conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    exists = conn.execute(
+                        "select 1 from content_items where source_event_id=? and type=?",
+                        (event["id"], item_type),
+                    ).fetchone()
+                    if exists:
+                        conn.execute("COMMIT")
+                        continue
+                    item_id = str(uuid.uuid4())
+                    item_meta = dict(meta)
+                    item_meta["feedback"] = event["feedback"]
+                    item_meta["feedback_priority"] = event["priority"]
+                    item_meta["exploration"] = bool(event["feedback"]["exploration"])
+                    item_meta["content_intelligence"] = intelligence
+                    item_meta["content_angle"] = angle if item_type == "big_moment" else "recap"
+                    item_meta["content_format"] = item_type
+                    title = event["title"]
+                    if item_type == "big_moment":
+                        prefixes = {
+                            "fight": "Fight Breakdown",
+                            "character": "Character Focus",
+                            "revelation": "Major Revelation",
+                            "power_up": "Power-Up Breakdown",
+                            "death": "Major Story Moment",
+                            "lore": "Lore Explained",
+                        }
+                        title = f"{prefixes.get(angle, 'Anime Moment')}: {title}"
+                    conn.execute(
+                        """insert into content_items
+                        (id,type,title,status,priority,source_event_id,spoiler_level,metadata_json,created_at,updated_at)
+                        values (?,?,?,?,?,?,?,?,datetime('now'),datetime('now'))""",
+                        (item_id, item_type, title, "planned", event["priority"], event["id"], int(intelligence["spoiler_level"]), json.dumps(item_meta, sort_keys=True)),
+                    )
+                    created.append(item_id)
+                    conn.execute("COMMIT")
         return created

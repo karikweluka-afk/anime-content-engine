@@ -114,3 +114,31 @@ async def test_production_gate_rejects_unverified_script(tmp_path, monkeypatch):
     wf = Workflow(MediaRouter(), work_dir=str(tmp_path))
     with pytest.raises(RuntimeError, match="evidence gate"):
         await wf.produce_short({"payload": {"content_id": "c", "draft_id": "d"}})
+
+
+def test_recap_brief_does_not_inherit_focused_event_angle():
+    from app.content.brief import brief_from_item
+    item = {
+        "id": "recap-1", "type": "chapter_summary", "title": "Chapter 1",
+        "spoiler_level": 2,
+        "metadata_json": json.dumps({
+            "content_angle": "recap",
+            "content_intelligence": {"primary_angle": "fight"},
+        }),
+    }
+    brief = brief_from_item(item, [])
+    assert brief.angle == "complete chapter recap"
+
+
+def test_focused_brief_uses_persisted_content_angle():
+    from app.content.brief import brief_from_item
+    item = {
+        "id": "moment-1", "type": "big_moment", "title": "Fight Breakdown",
+        "spoiler_level": 2,
+        "metadata_json": json.dumps({
+            "content_angle": "fight",
+            "content_intelligence": {"primary_angle": "fight"},
+        }),
+    }
+    brief = brief_from_item(item, [])
+    assert brief.angle == "fight"

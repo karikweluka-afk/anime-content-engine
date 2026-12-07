@@ -434,6 +434,48 @@ class Workflow:
             if duration_total >= target_seconds:
                 break
 
+        # Create a companion private YouTube playlist from the same ranked
+        # selection. This remains useful even when there is not enough runtime
+        # for a 30-minute compilation. Stable IDs and queue idempotency prevent
+        # duplicate monthly playlists after worker restarts/retries.
+        playlist_id = None
+        playlist_status = "not_created"
+        if len(selected) >= 2:
+            import uuid
+            from app.queue.queue import JobQueue
+            playlist_id = str(uuid.uuid5(
+                uuid.NAMESPACE_URL, f"anime-content-engine:{channel_id}:{genre}:{month}"
+            ))
+            playlist_title = f"{GENRES[genre]['label']} — Top Anime Music — {month}"
+            playlist_description = (
+                f"Monthly {GENRES[genre]['label'].lower()} collection, ranked by lifetime "
+                "public YouTube views. Includes distinct published tracks from this channel."
+            )
+            privacy = os.getenv("MUSIC_MONTHLY_PLAYLIST_PRIVACY", "private").strip().lower()
+            if privacy not in {"private", "unlisted", "public"}:
+                raise ValueError("MUSIC_MONTHLY_PLAYLIST_PRIVACY must be private, unlisted or public")
+            now_iso = datetime.now(timezone.utc).isoformat()
+            with connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    """INSERT OR IGNORE INTO youtube_playlists
+                       (id,title,description,privacy_status,status,content_ids_json,created_at,updated_at)
+                       VALUES(?,?,?,?,?,?,?,?)""",
+                    (playlist_id, playlist_title, playlist_description, privacy, "queued",
+                     json.dumps([item["id"] for item in selected]), now_iso, now_iso),
+                )
+                existing_playlist = conn.execute(
+                    "SELECT status FROM youtube_playlists WHERE id=?", (playlist_id,)
+                ).fetchone()
+                playlist_status = existing_playlist["status"]
+                if playlist_status in {"queued", "retrying", "partial"}:
+                    JobQueue().enqueue_conn(
+                        conn, "create_youtube_playlist", {"playlist_id": playlist_id},
+                        priority=55, idempotency_key=f"monthly-youtube-playlist:{playlist_id}",
+                        compute_class="light",
+                    )
+                conn.execute("COMMIT")
+
         if len(selected) < 2 or duration_total < target_seconds:
             return {
                 "status": "skipped_insufficient_catalog",
@@ -444,6 +486,8 @@ class Workflow:
                 "available_seconds": round(duration_total, 2),
                 "required_seconds": target_seconds,
                 "reason": "Not enough distinct, published, view-ranked tracks in this genre to fill the requested mix",
+                "playlist_id": playlist_id,
+                "playlist_status": playlist_status,
             }
 
         ids = [item["id"] for item in selected]
@@ -467,6 +511,7 @@ class Workflow:
         })
         return {**result, "status": result.get("status", "created"), "genre": genre,
                 "month": month, "selected_tracks": len(ids),
+                "playlist_id": playlist_id, "playlist_status": playlist_status,
                 "selection": [{"content_id": x["id"], "views": x["lifetime_views"]} for x in selected]}
 
     async def compile_music(self, job):

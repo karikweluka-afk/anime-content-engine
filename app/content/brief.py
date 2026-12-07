@@ -34,7 +34,11 @@ def brief_from_item(item: dict, facts: list[dict]) -> ContentBrief:
     else:
         meta = meta or {}
     intel = meta.get("content_intelligence") or {}
-    if intel.get("primary_angle"):
+    content_angle = meta.get("content_angle")
+    if content_angle and content_angle != "recap":
+        angle = content_angle
+    elif not content_angle and intel.get("primary_angle"):
+        # Legacy items did not persist a format-specific angle.
         angle = intel["primary_angle"]
     return ContentBrief(
         content_id=item["id"],
