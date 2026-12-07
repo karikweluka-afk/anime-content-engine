@@ -84,3 +84,51 @@ class CompilationEngine:
         with connect() as c:
             c.execute('INSERT INTO compilations(id,title,output_path,duration_seconds,status,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)', (str(uuid.uuid4()),output.stem,str(output),duration,'rendered',json.dumps({'source_count':len(videos)}),now,now))
         concat.unlink(missing_ok=True); return str(output)
+
+    def compile_audio_mix(self, output_path, audio_paths, *, target_seconds=1800):
+        """Build a continuous 30–60 minute audio mix from approved song files.
+
+        Tracks are repeated in the supplied order as needed and the final pass
+        is trimmed to the requested duration. Audio is re-encoded consistently
+        rather than stream-copied, so differing source codecs do not break the
+        mix.
+        """
+        target_seconds = int(target_seconds)
+        if not 1800 <= target_seconds <= 3600:
+            raise ValueError("Music mix duration must be between 1800 and 3600 seconds")
+        sources = [Path(p).resolve() for p in audio_paths]
+        if len(sources) < 2 or any(not p.is_file() or p.stat().st_size < 1024 for p in sources):
+            raise ValueError("A music mix requires at least two valid audio files")
+        output = Path(output_path)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        durations = [self._probe(p) for p in sources]
+        if any(d <= 0 for d in durations):
+            raise ValueError("A source track has an invalid duration")
+        playlist = []
+        total = 0.0
+        index = 0
+        while total < target_seconds:
+            playlist.append(sources[index % len(sources)])
+            total += durations[index % len(sources)]
+            index += 1
+            if index > 500:
+                raise ValueError("Unable to construct a bounded mix from the supplied tracks")
+        concat = output.parent / (output.stem + ".audio-concat.txt")
+        def quote(path):
+            return str(path).replace("'", "'\\''")
+        concat.write_text("".join(f"file '{quote(p)}'\\n" for p in playlist), encoding="utf-8")
+        try:
+            subprocess.run(
+                ['ffmpeg','-y','-v','error','-f','concat','-safe','0','-i',str(concat),
+                 '-t',str(target_seconds),'-af','loudnorm=I=-14:TP=-1.0:LRA=11',
+                 '-c:a','aac','-b:a','192k','-ar','44100',str(output)],
+                check=True,capture_output=True,timeout=max(900,target_seconds*2),
+            )
+        finally:
+            concat.unlink(missing_ok=True)
+        actual = self._probe(output)
+        if not target_seconds - 2 <= actual <= target_seconds + 2:
+            output.unlink(missing_ok=True)
+            raise RuntimeError(f"Rendered mix duration {actual:.1f}s is outside target {target_seconds}s")
+        return {"audio_path": str(output), "duration_seconds": actual, "source_count": len(sources),
+                "playlist_count": len(playlist)}
