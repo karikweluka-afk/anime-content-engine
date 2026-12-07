@@ -43,7 +43,7 @@ def test_classifier_uses_word_boundaries():
 
 
 def test_taxonomy_is_broad_and_aliases_normalize():
-    assert len(GENRES) >= 25
+    assert len(GENRES) >= 35
     assert normalize_genre("Lo-Fi") == "lo_fi"
     assert normalize_genre("Hip-Hop") == "hip_hop"
     assert normalize_genre("Afrobeats") == "afrobeat"
