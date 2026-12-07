@@ -137,6 +137,11 @@ async def decide_review(
                             status_code=409,
                             detail=f"Source track {source_row['id']} has unresolved copyright status",
                         )
+                    if source_meta.get("policy_status") != "pass":
+                        raise HTTPException(
+                            status_code=409,
+                            detail=f"Source track {source_row['id']} has not passed platform-policy review",
+                        )
                     if source_meta.get("third_party_content") and not source_meta.get("third_party_rights_cleared"):
                         raise HTTPException(
                             status_code=409,
