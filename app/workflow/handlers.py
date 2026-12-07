@@ -203,6 +203,13 @@ class Workflow:
         publication = self.publications.claim(content_id, "youtube")
         if publication.get("status") == "published":
             return publication
+        if not publication.get("_claimed_new", False):
+            exc = RuntimeError(
+                "A prior YouTube upload is still marked publishing. Refusing to upload again; "
+                "reconcile the existing YouTube video/publication record before retrying."
+            )
+            exc.retryable = False
+            raise exc
         with connect() as conn:
             item = conn.execute("SELECT * FROM content_items WHERE id=?", (content_id,)).fetchone()
         meta = json.loads(item["metadata_json"] or "{}") if item else {}
