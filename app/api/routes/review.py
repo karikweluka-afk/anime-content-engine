@@ -20,7 +20,7 @@ class ReconciliationDecision(BaseModel):
     decision: Literal["uploaded", "not_uploaded"]
     reviewer: str = Field(min_length=1, max_length=120)
     evidence: str = Field(min_length=10, max_length=4000)
-    video_id: str | None = Field(default=None, max_length=128)
+    video_id: str | None = Field(default=None, min_length=11, max_length=11, pattern=r"^[A-Za-z0-9_-]{11}$")
 
 
 class ReviewDecision(BaseModel):
