@@ -28,7 +28,7 @@ class LongformEngine:
         return {'content_id':content_id,'audio_path':str(out),'duration_seconds':actual,'provider_id':pid,'asset_id':aid}
     async def create_thumbnail(self, content_id, *, prompt):
         out=self._dir(content_id)/'thumbnail.png'
-        pid,res=await self.router.execute('image_generation', {'prompt':prompt,'output_path':str(out),'content_id':content_id,'_resource_units':1}, commercial_only=True)
+        pid,res=await self.router.execute('image_generation', {'prompt':prompt,'output_path':str(out),'content_id':content_id,'width':1920,'height':1080,'_resource_units':1}, commercial_only=True)
         if not out.exists() or out.stat().st_size < 100: raise RuntimeError('Image provider returned invalid thumbnail')
         aid=self.assets.register('thumbnail',out,license_status='commercial_ok',metadata={'provider_id':pid,'content_id':content_id,'rights_cleared':False,'rights_basis':'character_ip_review_required','third_party_content':True,'third_party_rights_cleared':False,'ai_generated':True,'ai_realistic':False})
         return {'path':str(out),'asset_id':aid,'provider_id':pid}
