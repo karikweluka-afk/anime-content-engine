@@ -34,7 +34,14 @@ class EspeakTTSAdapter(ProviderAdapter):
             voice = os.getenv("ESPEAK_VOICE", "en-us")
         if not voice.replace("-", "").replace("_", "").isalnum():
             raise ProviderError("Invalid eSpeak voice identifier", retryable=False)
-        speed = max(80, min(450, int(payload.get("speed", os.getenv("ESPEAK_SPEED", "165")))))
+        target_duration = payload.get("duration_seconds")
+        if target_duration and float(target_duration) > 0:
+            # Match the requested short duration from word count instead of
+            # letting the local fallback silently render a much shorter clip.
+            speed = round(len(text.split()) * 60 / float(target_duration))
+        else:
+            speed = int(payload.get("speed", os.getenv("ESPEAK_SPEED", "165")))
+        speed = max(80, min(300, speed))
 
         temp_name = None
         try:
