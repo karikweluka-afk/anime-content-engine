@@ -22,7 +22,7 @@ python -m compileall -q app scripts tests
 pytest -q
 ```
 
-The host needs Python 3.11 or newer, FFmpeg, ffprobe, eSpeak NG, and at least 2 GiB RAM / 10 GiB free disk for the default preflight thresholds. The controller may run on a smaller VM, but do not assume that such a host can render videos reliably.
+The host needs Python 3.11 or newer, FFmpeg, ffprobe, eSpeak NG, and at least 2 GiB RAM / 10 GiB free disk for the default preflight thresholds. Ubuntu 20.04's stock Python 3.8 and Ubuntu 22.04's stock Python 3.10 are below the supported version; use a supported Python install or a current Ubuntu image (24.04 includes Python 3.12). The installer deliberately refuses older runtimes. The controller may run on a smaller VM, but do not assume that such a host can render videos reliably.
 
 ## Install
 
