@@ -393,21 +393,30 @@ class Workflow:
         for row in rows:
             meta = json.loads(row["metadata_json"] or "{}")
             music = meta.get("music") or {}
-            raw_genres = meta.get("genres") or music.get("genres")
-            if not raw_genres:
-                raw_genres = [meta.get("genre") or music.get("genre")]
+            stored_genres = meta.get("genres") or music.get("genres")
             try:
-                row_genres = {
-                    normalize_genre(value) for value in raw_genres if value
-                }
-                if not row_genres or (row_genres == {"other"} and not any(raw_genres)):
-                    row_genres = set(classify_profile_genres(
+                if stored_genres:
+                    if isinstance(stored_genres, str):
+                        stored_genres = [stored_genres]
+                    row_genres = {normalize_genre(value) for value in stored_genres}
+                else:
+                    # Older releases stored only one primary genre. Reclassify
+                    # their saved profile fields to add strong secondary tags,
+                    # while preserving the original primary category.
+                    row_genres = set()
+                    legacy_genre = meta.get("genre") or music.get("genre")
+                    if legacy_genre:
+                        try:
+                            row_genres.add(normalize_genre(legacy_genre))
+                        except ValueError:
+                            pass
+                    inferred_genres = classify_profile_genres(
                         music.get("tags"), music.get("emotional_state"), music.get("personality"),
                         music.get("story"), music.get("musical_direction"), music.get("aesthetic"),
-                    ))
+                    )
+                    row_genres.update(inferred_genres)
             except ValueError:
-                # A legacy/custom genre outside the supported taxonomy is not
-                # silently misfiled into another mix.
+                # An invalid explicit category is not silently misfiled.
                 continue
             video_id = str(row["youtube_video_id"])
             views = views_by_video.get(video_id, 0.0)
