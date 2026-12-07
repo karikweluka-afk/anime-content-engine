@@ -89,3 +89,40 @@ def test_music_generation_handlers_are_noop_when_disabled(monkeypatch):
     produce = asyncio.run(workflow.produce_music({"payload": {"content_id": "not-created"}}))
     assert plan["status"] == "disabled"
     assert produce["status"] == "disabled"
+
+
+def test_compilation_repeats_tracks_to_exact_30_minute_target(tmp_path, monkeypatch):
+    import subprocess
+
+    first = tmp_path / "first.mp4"
+    second = tmp_path / "second.mp4"
+    first.write_bytes(b"first")
+    second.write_bytes(b"second")
+    output = tmp_path / "mix.mp4"
+    seen = {}
+
+    def fake_probe(self, path):
+        return 1800.0 if Path(path) == output else 180.0
+
+    def fake_run(command, **kwargs):
+        concat_path = Path(command[command.index("-i") + 1])
+        seen["entries"] = concat_path.read_text(encoding="utf-8").count("file '")
+        seen["target"] = command[command.index("-t") + 1]
+        output.write_bytes(b"rendered mix")
+
+    monkeypatch.setattr(CompilationEngine, "_probe", fake_probe)
+    monkeypatch.setattr("app.production.longform.subprocess.run", fake_run)
+    result = CompilationEngine().compile(output, [first, second], target_seconds=1800)
+
+    assert Path(result).is_file()
+    assert seen["target"] == "1800"
+    assert seen["entries"] == 10
+    assert not (tmp_path / "mix.concat.txt").exists()
+
+
+def test_compilation_rejects_mix_duration_outside_30_to_60_minutes(tmp_path):
+    source = tmp_path / "song.mp4"
+    source.write_bytes(b"song")
+    import pytest
+    with pytest.raises(ValueError, match="between 1800 and 3600"):
+        CompilationEngine().compile(tmp_path / "mix.mp4", [source], target_seconds=1200)
