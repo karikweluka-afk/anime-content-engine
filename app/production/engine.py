@@ -104,6 +104,7 @@ class ProductionEngine:
         self.renderer.render(
             audio=manifest.audio_path, visuals=visual_paths, output=video_path,
             visual_durations=[shot.duration for shot in visual_plan],
+            subtitle_path=subtitle_path,
         )
         manifest.video_path = str(video_path)
         manifest.state = ProductionState.RENDERED.value
