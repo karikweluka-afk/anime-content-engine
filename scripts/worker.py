@@ -14,6 +14,7 @@ async def main():
     if channel_id:
         scheduler.register_interval('analytics-daily', 'collect_analytics', {'channel_id': channel_id}, int(os.getenv('ANALYTICS_POLL_SECONDS', '21600')), priority=40)
     scheduler.register_interval('content-planner', 'plan_content', {'limit': 20}, int(os.getenv('PLANNER_POLL_SECONDS', '1800')), priority=85)
+    scheduler.register_interval('music-planner', 'plan_music', {'limit': int(os.getenv('MUSIC_BATCH_LIMIT', '3'))}, int(os.getenv('MUSIC_POLL_SECONDS', '86400')), priority=70)
 
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
