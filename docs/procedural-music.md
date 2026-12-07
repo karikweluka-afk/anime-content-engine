@@ -34,3 +34,13 @@ Music scheduling is still opt-in:
 5. Review each release's source, character references, artwork, audience classification and rights before approving publication.
 
 The provider does not make any outbound request. It can run on the CPU-only Oracle instance, although generation is CPU work and should use the existing low worker concurrency. Start with a small batch and 180-second tracks.
+
+## Video rendering and music mixes
+
+Each long-form song uses one generated 16:9 cover image for the complete track. FFmpeg keeps that still image on screen and overlays a live waveform derived from the song's audio; the waveform moves with the music rather than cycling through unrelated images.
+
+A music compilation accepts 2–50 approved long-form releases in the requested order. By default it repeats the ordered release sequence as needed and trims the final pass to a 30-minute video. Set MUSIC_MIX_TARGET_SECONDS to a value from 1800 to 3600 to choose a target between 30 and 60 minutes. The final rendered duration is probed and rejected if it differs from the target by more than two seconds. Compilation remains a separate reviewable release; source rights and publication review still apply.
+
+Shorts use a timed visual plan derived from narration. Each planned scene receives its own vertical image, the images are sequenced for their assigned durations, and the timed SRT captions are burned into the final portrait video. QA checks that the short contains audio and video streams and that the video is portrait. Long-form QA checks for one landscape video stream, an audio stream and the required duration.
+
+The default procedural artwork provider is a no-quota abstract editorial fallback, not a semantic anime-scene generator. It produces original atmospheric backgrounds, but does not reliably depict the specific action or characters described by a narration segment. Hosted image generation remains excluded from commercial production until its applicable licence and commercial-use terms have been reviewed. Do not treat a technically valid image as proof that its subject matter or third-party rights are cleared.
