@@ -163,3 +163,10 @@ Example profile request:
 ### Character IP and publication review
 
 Character-inspired releases are generated as original music, but character names and source-series references can still raise copyright, trademark, likeness, or derivative-work questions. The pipeline therefore marks these releases and their artwork as rights-unverified and holds them at the publication gate for human rights review. A provider's commercial-use terms do not grant rights to an anime character or franchise. Do not change these flags to cleared unless the relevant rights have actually been obtained or the work has been redesigned as wholly original material.
+
+
+## Optional image-generation provider
+
+An OpenAI-compatible Pollinations image adapter is configured at `https://gen.pollinations.ai/v1/images/generations`. Set `POLLINATIONS_API_KEY` to a secret key from the provider. The adapter accepts the OpenAI-style `data[0].b64_json` response as well as direct image bytes or URL responses.
+
+It is deliberately registered as `requires_review`. The provider's current API uses secret keys and model/provider-specific terms; a free allowance or a model being listed in the catalog is not proof of commercial-use rights. Review the selected model's upstream license and account terms before changing its `license_status` to `commercial_ok`. See the [Pollinations API documentation](https://gen.pollinations.ai/docs) and its [Terms of Service](https://github.com/pollinations/pollinations/blob/main/pollinations.ai/public/legal/TERMS_OF_SERVICE.md).
