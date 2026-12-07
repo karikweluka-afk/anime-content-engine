@@ -231,7 +231,11 @@ class Workflow:
         try:
             result = await self.publisher.publish(job["payload"]["video_path"], metadata)
         except Exception as exc:
-            self.publications.fail(publication["id"], exc)
+            # A transport failure after YouTube may have accepted bytes is not
+            # a definitive failure. Keep the publication claim locked so a
+            # retry cannot create a duplicate video.
+            if not getattr(exc, "outcome_unknown", False):
+                self.publications.fail(publication["id"], exc)
             raise
         self.publications.complete(publication["id"], result)
         with connect() as conn:
