@@ -143,7 +143,7 @@ async def test_durable_workflow_chains_release_to_publish(tmp_path, monkeypatch)
             if capability == "web_search":
                 return "search", ProviderResult([{"title":"Official chapter report","url":"https://example.test/ch1","description":"The chapter confirms the new event."}], usage=1)
             if capability == "fact_check":
-                source_payload = json.loads(payload["prompt"].split("Sources:\\n", 1)[1])
+                source_payload = json.loads(payload["prompt"].split("Sources:", 1)[1].strip())
                 source_id = next(item["id"] for item in source_payload if item["text"])
                 facts = [
                     {"subject":"The chapter","predicate":"escalates","object":"the conflict after a new clue","confidence":0.95,"source_ids":[source_id],"quote":"The conflict escalates after the new clue."},
