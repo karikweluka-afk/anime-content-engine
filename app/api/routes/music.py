@@ -217,6 +217,34 @@ async def reconcile_youtube_playlist(
     return {"ok": True, "playlist_id": playlist_id, "youtube_playlist_id": request.youtube_playlist_id, "job_id": job_id}
 
 
+class YouTubePlaylistNotCreatedRequest(BaseModel):
+    confirmed: bool
+
+
+@router.post("/playlists/{playlist_id}/confirm-not-created")
+async def confirm_youtube_playlist_not_created(
+    playlist_id: str,
+    request: YouTubePlaylistNotCreatedRequest,
+    _auth=Depends(require_api_key),
+):
+    """Owner confirms in YouTube Studio that an uncertain create request made no playlist."""
+    if request.confirmed is not True:
+        raise HTTPException(status_code=422, detail="Explicit confirmation is required")
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM youtube_playlists WHERE id=?", (playlist_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Playlist record not found")
+        if row["status"] != "creation_unknown" or row["youtube_playlist_id"]:
+            raise HTTPException(status_code=409, detail="Only an uncertain creation without a saved remote ID can be confirmed absent")
+        conn.execute(
+            """UPDATE youtube_playlists SET status='failed',error=?,updated_at=datetime('now')
+               WHERE id=? AND status='creation_unknown' AND youtube_playlist_id IS NULL""",
+            ("Owner confirmed no matching playlist exists in YouTube Studio; safe to retry creation", playlist_id),
+        )
+    return {"ok": True, "playlist_id": playlist_id, "status": "failed", "can_retry": True}
+
+
 @router.post("/playlists/{playlist_id}/retry", status_code=202)
 async def retry_youtube_playlist(playlist_id: str, _auth=Depends(require_api_key)):
     """Resume a definitively failed or partially populated playlist without creating a second playlist."""

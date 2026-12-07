@@ -250,3 +250,35 @@ def test_playlist_reconcile_rejects_creation_still_in_progress(client):
         ).fetchone()
     assert row["youtube_playlist_id"] is None
     assert row["status"] == "creating"
+
+
+def test_playlist_owner_can_confirm_uncertain_creation_absent(client):
+    import json
+    from datetime import datetime, timezone
+    from app.database.database import connect
+    now = datetime.now(timezone.utc).isoformat()
+    with connect() as conn:
+        conn.execute(
+            """INSERT INTO youtube_playlists
+               (id,title,description,privacy_status,status,content_ids_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            ("confirm-absent", "Absent Mix", "", "private", "creation_unknown", json.dumps([]), now, now),
+        )
+    denied = client.post(
+        "/music/playlists/confirm-absent/confirm-not-created",
+        json={"confirmed": False},
+        headers=auth(),
+    )
+    assert denied.status_code == 422
+    confirmed = client.post(
+        "/music/playlists/confirm-absent/confirm-not-created",
+        json={"confirmed": True},
+        headers=auth(),
+    )
+    assert confirmed.status_code == 200
+    assert confirmed.json()["can_retry"] is True
+    with connect() as conn:
+        status = conn.execute(
+            "SELECT status FROM youtube_playlists WHERE id='confirm-absent'"
+        ).fetchone()["status"]
+    assert status == "failed"
