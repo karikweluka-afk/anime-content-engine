@@ -37,7 +37,7 @@ The provider does not make any outbound request. It can run on the CPU-only Orac
 
 ## Video rendering and music mixes
 
-Each long-form song uses one generated 16:9 cover image for the complete track. FFmpeg keeps that still image on screen and overlays a live waveform derived from the song's audio; the waveform moves with the music rather than cycling through unrelated images.
+Each long-form song uses one generated 16:9 cover image for the complete track. FFmpeg keeps that still image on screen and overlays a live waveform derived from the song's audio; the waveform moves with the music rather than cycling through unrelated images. Its shape, colour and scale are selected deterministically per song from five waveform treatments, so tracks do not all use an identical visualizer.
 
 A music compilation accepts 2–50 approved long-form releases in the requested order. By default it repeats the ordered release sequence as needed and trims the final pass to a 30-minute video. Set MUSIC_MIX_TARGET_SECONDS to a value from 1800 to 3600 to choose a target between 30 and 60 minutes. The final rendered duration is probed and rejected if it differs from the target by more than two seconds. Compilation remains a separate reviewable release; source rights and publication review still apply.
 
