@@ -1,8 +1,23 @@
-import json, subprocess, uuid
+import hashlib, json, subprocess, uuid
 from pathlib import Path
 from datetime import datetime, timezone
 from app.database.database import connect
 from app.production.assets import AssetStore
+
+_WAVEFORM_STYLES = (
+    {"mode": "cline", "color": "0xE8D9FF", "width": 1600, "height": 220},
+    {"mode": "p2p", "color": "0x7FE7D2", "width": 1680, "height": 190},
+    {"mode": "bar", "color": "0xFFC67A", "width": 1500, "height": 250},
+    {"mode": "line", "color": "0xFF7A9E", "width": 1720, "height": 180},
+    {"mode": "point", "color": "0x8DBBFF", "width": 1560, "height": 230},
+)
+
+
+def waveform_style_for(content_id):
+    """Choose a stable waveform treatment per song to avoid identical visuals."""
+    digest = hashlib.sha256(str(content_id).encode("utf-8")).digest()
+    return dict(_WAVEFORM_STYLES[digest[0] % len(_WAVEFORM_STYLES)])
+
 
 class LongformEngine:
     def __init__(self, router, work_dir='data/longform', assets=None):
@@ -60,13 +75,16 @@ class LongformEngine:
             raise ValueError("A valid single artwork image is required for the visualizer")
         if not audio_path.is_file() or audio_path.stat().st_size < 1024:
             raise ValueError("A valid song audio file is required for the visualizer")
-        # One artwork image remains on screen for the complete song. The
-        # waveform is rendered from the actual audio stream and moves in sync.
+        # Keep one artwork image for the full song, but vary waveform shape,
+        # colour and scale deterministically between songs. The signal remains
+        # audio-reactive and is derived from the actual track.
+        waveform = waveform_style_for(content_id)
         filter_graph = (
             "[0:v]scale=1920:1080:force_original_aspect_ratio=increase,"
             "crop=1920:1080,setsar=1[background];"
             "[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
-            "showwaves=s=1600x220:mode=cline:rate=30:colors=0xE8D9FF,"
+            f"showwaves=s={waveform['width']}x{waveform['height']}:"
+            f"mode={waveform['mode']}:rate=30:colors={waveform['color']},"
             "format=rgba[wave];"
             "[background][wave]overlay=(W-w)/2:H-h-110:shortest=1,"
             "format=yuv420p[vout]"
@@ -81,8 +99,8 @@ class LongformEngine:
             song=c.execute('SELECT id FROM songs WHERE content_id=?',(content_id,)).fetchone()
             sid=song['id'] if song else None
             now=datetime.now(timezone.utc).isoformat()
-            c.execute('''INSERT INTO longform_videos(id,song_id,content_id,video_path,duration_seconds,status,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(content_id) DO UPDATE SET video_path=excluded.video_path,duration_seconds=excluded.duration_seconds,status=excluded.status,updated_at=excluded.updated_at''', (str(uuid.uuid4()),sid,content_id,str(out),duration,'rendered','{}',now,now))
-        return {'video_path':str(out),'duration_seconds':duration}
+            c.execute('''INSERT INTO longform_videos(id,song_id,content_id,video_path,duration_seconds,status,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(content_id) DO UPDATE SET video_path=excluded.video_path,duration_seconds=excluded.duration_seconds,status=excluded.status,updated_at=excluded.updated_at''', (str(uuid.uuid4()),sid,content_id,str(out),duration,'rendered',json.dumps({'waveform':waveform},sort_keys=True),now,now))
+        return {'video_path':str(out),'duration_seconds':duration,'waveform':waveform}
     def validate(self, video_path, *, min_seconds=30):
         d = self._probe(video_path)
         errors = []
