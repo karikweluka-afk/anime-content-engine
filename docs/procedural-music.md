@@ -44,3 +44,20 @@ A music compilation accepts 2–50 approved long-form releases in the requested 
 Shorts use a timed visual plan derived from narration. Each planned scene receives its own vertical image, the images are sequenced for their assigned durations, and the timed SRT captions are burned into the final portrait video. QA checks that the short contains audio and video streams and that the video is portrait. Long-form QA checks for one landscape video stream, an audio stream and the required duration.
 
 The default procedural artwork provider is a no-quota abstract editorial fallback, not a semantic anime-scene generator. It produces original atmospheric backgrounds, but does not reliably depict the specific action or characters described by a narration segment. Hosted image generation remains excluded from commercial production until its applicable licence and commercial-use terms have been reviewed. Do not treat a technically valid image as proof that its subject matter or third-party rights are cleared.
+
+## Monthly genre mixes
+
+The worker registers one calendar-month schedule per configured genre when both `MUSIC_ENABLED=1` and `YOUTUBE_CHANNEL_ID` are present. The default genres are:
+
+- `sad` — Sad Music
+- `party` — Party Music
+- `motivation` — Motivation Music
+- `workout` — Workout Music
+
+The default target is 30 minutes. Set `MUSIC_MIX_TARGET_SECONDS` to any value from 1800 through 3600 for 30–60 minutes. `MUSIC_MIX_GENRES` can restrict the scheduled genre list.
+
+Each monthly job asks YouTube Analytics for views over the preceding 90 days, scoped to the channel's published music videos (queried in batches so other channel uploads do not crowd out music). It ranks tracks by view count within the requested genre, then selects the highest-viewed distinct tracks until their combined runtime reaches the target. It does not pad a genre mix with other genres or repeat tracks. If fewer than two tracks exist, or the selected genre's distinct published tracks do not provide enough runtime, the job records a skipped result rather than publishing a misleading mix.
+
+Set an explicit genre on a character profile using its `tags` field, for example `["genre:sad"]`, `["genre:party"]`, `["genre:motivation"]`, or `["genre:workout"]`. When no explicit genre tag is supplied, a deterministic keyword classifier uses the character's emotional state, personality, story and musical direction. Review automatically classified profiles before production if genre accuracy matters.
+
+The first scheduled run is anchored at 03:00 UTC on the first day of the next calendar month. The monthly job requires a working YouTube Analytics OAuth connection and a configured channel ID. Mixes are created as review-required releases; this schedule does not bypass rights review or independently publish a video.
