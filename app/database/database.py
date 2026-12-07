@@ -226,6 +226,7 @@ def initialize(path=None):
     with connect(path) as conn:
         conn.executescript(SCHEMA)
         # Lightweight migrations for databases created by earlier phases.
+        _ensure_column(conn, "schedules", "calendar_monthly", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "jobs", "lease_until", "TEXT")
         _ensure_column(conn, "jobs", "heartbeat_at", "TEXT")
         _ensure_column(conn, "jobs", "compute_class", "TEXT NOT NULL DEFAULT 'light'")
