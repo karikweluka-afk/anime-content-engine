@@ -79,3 +79,13 @@ def test_music_compilation_creates_reviewable_release(tmp_path, monkeypatch):
         }
     }))
     assert repeated["existing"] is True
+
+
+
+def test_music_generation_handlers_are_noop_when_disabled(monkeypatch):
+    monkeypatch.delenv("MUSIC_ENABLED", raising=False)
+    workflow = Workflow(ResourceRouter())
+    plan = asyncio.run(workflow.plan_music({"payload": {"limit": 2}}))
+    produce = asyncio.run(workflow.produce_music({"payload": {"content_id": "not-created"}}))
+    assert plan["status"] == "disabled"
+    assert produce["status"] == "disabled"
