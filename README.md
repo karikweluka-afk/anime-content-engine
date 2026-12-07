@@ -132,3 +132,34 @@ The engine now supports federated compute workers and additive shared resource p
 Phase 33 adds provider diagnostics, YouTube compliance metadata, and a GCP controller deployment template. See `PHASE33.md`.
 
 Run `python scripts/provider_probe.py` to check which configured adapters have credentials loaded. Add `--live` only after credentials are configured; it sends one minimal request to each credentialed provider.
+
+
+## Character-driven music operations
+
+The authenticated API exposes the long-form music catalog and production queue:
+
+- `GET /music/characters` — list character profiles.
+- `POST /music/characters` — create or update a character profile.
+- `POST /music/plan?limit=3` — enqueue production for profiles that do not already have a release.
+- `GET /music/releases` — inspect generated songs, videos, and release status.
+
+All routes require `X-API-Key: $ACE_API_KEY`. The worker schedules a daily `plan_music` pass; configure `MUSIC_POLL_SECONDS` and `MUSIC_BATCH_LIMIT` to change the interval and batch size.
+
+Example profile request:
+
+```json
+{
+  "character": "Example character",
+  "anime": "Example series",
+  "personality": "Reserved, analytical and determined",
+  "story": "A concise description of the character's motivations and conflicts",
+  "relationships": "Important relationship dynamics",
+  "emotional_state": "Isolation and resilience",
+  "aesthetic": "Dark cinematic atmosphere",
+  "musical_direction": "Original underground trap with distorted 808s and orchestral textures"
+}
+```
+
+### Character IP and publication review
+
+Character-inspired releases are generated as original music, but character names and source-series references can still raise copyright, trademark, likeness, or derivative-work questions. The pipeline therefore marks these releases and their artwork as rights-unverified and holds them at the publication gate for human rights review. A provider's commercial-use terms do not grant rights to an anime character or franchise. Do not change these flags to cleared unless the relevant rights have actually been obtained or the work has been redesigned as wholly original material.
