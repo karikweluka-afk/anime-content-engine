@@ -103,3 +103,14 @@ providers:
       model: black-forest-labs/flux.1-schnell
       pool_priority: 30
     capacity: {}
+
+  # Deterministic original artwork fallback; no hosted API or generation quota.
+  - id: procedural-art
+    kind: image
+    adapter: procedural_image
+    capabilities: [image_generation]
+    license_status: commercial_ok
+    enabled: true
+    metadata:
+      pool_priority: 100
+    capacity: {}
