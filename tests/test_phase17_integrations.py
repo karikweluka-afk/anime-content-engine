@@ -142,6 +142,15 @@ async def test_durable_workflow_chains_release_to_publish(tmp_path, monkeypatch)
         async def execute(self, capability, payload, **kwargs):
             if capability == "web_search":
                 return "search", ProviderResult([{"title":"Official chapter report","url":"https://example.test/ch1","description":"The chapter confirms the new event."}], usage=1)
+            if capability == "fact_check":
+                source_payload = json.loads(payload["prompt"].split("Sources:\\n", 1)[1])
+                source_id = next(item["id"] for item in source_payload if item["text"])
+                facts = [
+                    {"subject":"The chapter","predicate":"escalates","object":"the conflict after a new clue","confidence":0.95,"source_ids":[source_id],"quote":"The conflict escalates after the new clue."},
+                    {"subject":"The chapter","predicate":"introduces","object":"a new clue","confidence":0.94,"source_ids":[source_id],"quote":"A new clue changes the conflict."},
+                    {"subject":"The chapter","predicate":"ends with","object":"a final reveal","confidence":0.93,"source_ids":[source_id],"quote":"The final reveal changes what comes next."},
+                ]
+                return "llm", ProviderResult(json.dumps(facts), usage=1)
             if capability == "text_generation":
                 text = ("The latest chapter changes everything. The heroes discover a major clue, and the conflict escalates immediately. "
                         "The first major development reveals why the characters were forced into this confrontation, while the second changes the balance of power. "
@@ -166,6 +175,24 @@ async def test_durable_workflow_chains_release_to_publish(tmp_path, monkeypatch)
                          "Chapter 1200", "https://example.test/ch1", datetime.now(timezone.utc))
     ReleaseStore().insert(event)
     router = Router()
+
+    import app.research.researcher as researcher_module
+    from app.research.source_fetcher import FetchedSource
+
+    class FakeFetcher:
+        async def fetch_many(self, urls, concurrency=4):
+            text = (
+                "The conflict escalates after the new clue. "
+                "A new clue changes the conflict. "
+                "The final reveal changes what comes next."
+            )
+            return [
+                FetchedSource(url=url, title="Official chapter report", text=text,
+                              status_code=200, content_type="text/html", metadata={})
+                for url in urls
+            ]
+
+    monkeypatch.setattr(researcher_module, "SourceFetcher", lambda: FakeFetcher())
     workflow = Workflow(router, Publisher(), work_dir=str(tmp_path / "production"))
     ids = await workflow.plan_content({"payload": {"limit": 10}})
     assert len(ids) == 1
