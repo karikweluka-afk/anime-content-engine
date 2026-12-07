@@ -10,3 +10,13 @@ data/logs/*
 !data/**/.gitkeep
 *.pem
 *.key
+
+# Runtime credentials and generated media must never enter Git.
+data/secrets/*
+!data/secrets/.gitkeep
+data/production/*
+data/longform/*
+data/compilations/*
+data/database/*.db-wal
+data/database/*.db-shm
+data/database/*.db-journal
