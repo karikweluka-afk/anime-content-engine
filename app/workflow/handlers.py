@@ -297,8 +297,8 @@ class Workflow:
         meta=json.loads(item["metadata_json"] or "{}")
         m=meta.get("music") or {}
         profile=CharacterProfile(m["character"],m["anime"],m.get("personality",""),m.get("story",""),m.get("relationships",""),m.get("emotional_state",""),m.get("aesthetic",""),m.get("musical_direction",""),tags=m.get("tags") or [])
-        from app.content.music_genres import classify_profile_genre
-        music_genre = classify_profile_genre(
+        from app.content.music_genres import classify_profile_genres
+        music_genres = classify_profile_genres(
             profile.tags, profile.emotional_state, profile.personality, profile.story,
             profile.musical_direction, profile.aesthetic,
         )
@@ -323,7 +323,7 @@ class Workflow:
         if not qa["ok"]:
             exc=RuntimeError("Long-form music QA failed: "+"; ".join(qa["errors"])); exc.retryable=False; raise exc
         with connect() as conn:
-            meta.update({"lyrics":lyrics,"music_result":result,"music_mode":"instrumental_procedural" if procedural_primary else "provider_generated","genre":music_genre,"tags":profile.tags,"thumbnail":image,"video":video,
+            meta.update({"lyrics":lyrics,"music_result":result,"music_mode":"instrumental_procedural" if procedural_primary else "provider_generated","genre":music_genres[0],"genres":music_genres,"tags":profile.tags,"thumbnail":image,"video":video,
                          "copyright_status":"unverified","copyright_scan_status":"requires_review","third_party_content":True,"third_party_rights_cleared":False,
                          "policy_status":"pass","audience_classification":"not_made_for_kids","spam_risk":False,"deceptive_risk":False,"human_review_required":True,
                          "ai_disclosure_required":False})
@@ -333,7 +333,7 @@ class Workflow:
 
     async def compile_monthly_music_mix(self, job):
         """Create one monthly compilation per genre from the most-viewed published tracks."""
-        from app.content.music_genres import GENRES, normalize_genre, classify_profile_genre
+        from app.content.music_genres import GENRES, normalize_genre, classify_profile_genres
         payload = job.get("payload", {})
         genre = normalize_genre(payload.get("genre"))
         target_seconds = int(payload.get("target_seconds") or os.getenv("MUSIC_MIX_TARGET_SECONDS", "1800"))
@@ -372,12 +372,18 @@ class Workflow:
         for row in rows:
             meta = json.loads(row["metadata_json"] or "{}")
             music = meta.get("music") or {}
-            raw_genre = meta.get("genre") or music.get("genre")
+            raw_genres = meta.get("genres") or music.get("genres")
+            if not raw_genres:
+                raw_genres = [meta.get("genre") or music.get("genre")]
             try:
-                row_genre = normalize_genre(raw_genre) if raw_genre else classify_profile_genre(
-                    music.get("tags"), music.get("emotional_state"), music.get("personality"),
-                    music.get("story"), music.get("musical_direction"), music.get("aesthetic"),
-                )
+                row_genres = {
+                    normalize_genre(value) for value in raw_genres if value
+                }
+                if not row_genres or (row_genres == {"other"} and not any(raw_genres)):
+                    row_genres = set(classify_profile_genres(
+                        music.get("tags"), music.get("emotional_state"), music.get("personality"),
+                        music.get("story"), music.get("musical_direction"), music.get("aesthetic"),
+                    ))
             except ValueError:
                 # A legacy/custom genre outside the supported taxonomy is not
                 # silently misfiled into another mix.
@@ -386,7 +392,7 @@ class Workflow:
             views = views_by_video.get(video_id, 0.0)
             # Zero-view releases are still valid candidates. Only omit a video
             # when the statistics response did not contain its ID at all.
-            if row_genre == genre and video_id in views_by_video and Path(row["video_path"]).is_file():
+            if genre in row_genres and video_id in views_by_video and Path(row["video_path"]).is_file():
                 eligible.append({**dict(row), "period_views": views})
         eligible.sort(key=lambda item: (-item["period_views"], item["id"]))
         selected = []
