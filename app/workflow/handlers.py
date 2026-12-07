@@ -2,7 +2,6 @@
 import uuid
 import hashlib
 import json
-import hashlib
 import os
 from app.database.database import connect, PROJECT_ROOT
 from app.content.planner import ContentPlanner
@@ -373,12 +372,21 @@ class Workflow:
         for row in rows:
             meta = json.loads(row["metadata_json"] or "{}")
             music = meta.get("music") or {}
-            row_genre = meta.get("genre") or music.get("genre") or classify_profile_genre(
-                music.get("tags"), music.get("emotional_state"), music.get("personality"),
-                music.get("story"), music.get("musical_direction"),
-            )
-            views = views_by_video.get(str(row["youtube_video_id"]), 0.0)
-            if row_genre == genre and views > 0 and Path(row["video_path"]).is_file():
+            raw_genre = meta.get("genre") or music.get("genre")
+            try:
+                row_genre = normalize_genre(raw_genre) if raw_genre else classify_profile_genre(
+                    music.get("tags"), music.get("emotional_state"), music.get("personality"),
+                    music.get("story"), music.get("musical_direction"), music.get("aesthetic"),
+                )
+            except ValueError:
+                # A legacy/custom genre outside the supported taxonomy is not
+                # silently misfiled into another mix.
+                continue
+            video_id = str(row["youtube_video_id"])
+            views = views_by_video.get(video_id, 0.0)
+            # Zero-view releases are still valid candidates. Only omit a video
+            # when the statistics response did not contain its ID at all.
+            if row_genre == genre and video_id in views_by_video and Path(row["video_path"]).is_file():
                 eligible.append({**dict(row), "period_views": views})
         eligible.sort(key=lambda item: (-item["period_views"], item["id"]))
         selected = []
