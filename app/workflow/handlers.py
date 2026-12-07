@@ -93,7 +93,7 @@ class Workflow:
         provider_ids = _available_text_provider_ids(self.router)
         with connect() as conn:
             blocked = conn.execute(
-                """SELECT id,source_event_id,metadata_json FROM content_items
+                """SELECT id,source_event_id,status,metadata_json FROM content_items
                    WHERE status IN ('research_blocked','script_blocked') ORDER BY updated_at ASC LIMIT ?""",
                 (int(job.get("payload", {}).get("limit", 20)),),
             ).fetchall()
