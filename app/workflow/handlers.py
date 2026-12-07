@@ -77,6 +77,7 @@ class Workflow:
         worker.register("plan_music", self.plan_music)
         worker.register("produce_music", self.produce_music)
         worker.register("compile_music", self.compile_music)
+        worker.register("compile_monthly_music_mix", self.compile_monthly_music_mix)
         worker.register("create_youtube_playlist", self.create_youtube_playlist)
 
     async def plan_content(self, job):
@@ -280,7 +281,7 @@ class Workflow:
                 if exists:
                     conn.execute("COMMIT")
                     continue
-                meta={"music": {"character":p["character"],"anime":p["anime"],"personality":p["personality"],"story":p["story"],"relationships":p["relationships"],"emotional_state":p["emotional_state"],"aesthetic":p["aesthetic"],"musical_direction":p["musical_direction"]}}
+                meta={"music": {"character":p["character"],"anime":p["anime"],"personality":p["personality"],"story":p["story"],"relationships":p["relationships"],"emotional_state":p["emotional_state"],"aesthetic":p["aesthetic"],"musical_direction":p["musical_direction"],"tags":json.loads(p["tags_json"] or "[]")}}
                 conn.execute("INSERT INTO content_items(id,type,title,status,priority,spoiler_level,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,datetime('now'),datetime('now'))",(cid,"music_longform",f"{p['character']} — {p['anime']}","planned",70,0,json.dumps(meta,sort_keys=True)))
                 q.enqueue_conn(conn, "produce_music", {"content_id":cid}, priority=70, idempotency_key=f"music:{cid}", compute_class="music")
                 conn.execute("COMMIT")
@@ -296,7 +297,12 @@ class Workflow:
         if not item: raise KeyError(cid)
         meta=json.loads(item["metadata_json"] or "{}")
         m=meta.get("music") or {}
-        profile=CharacterProfile(m["character"],m["anime"],m.get("personality",""),m.get("story",""),m.get("relationships",""),m.get("emotional_state",""),m.get("aesthetic",""),m.get("musical_direction",""))
+        profile=CharacterProfile(m["character"],m["anime"],m.get("personality",""),m.get("story",""),m.get("relationships",""),m.get("emotional_state",""),m.get("aesthetic",""),m.get("musical_direction",""),tags=m.get("tags") or [])
+        from app.content.music_genres import classify_profile_genre
+        music_genre = classify_profile_genre(
+            profile.tags, profile.emotional_state, profile.personality, profile.story,
+            profile.musical_direction,
+        )
         music_providers = []
         registry = getattr(self.router, "registry", None)
         if registry is not None:
@@ -318,7 +324,7 @@ class Workflow:
         if not qa["ok"]:
             exc=RuntimeError("Long-form music QA failed: "+"; ".join(qa["errors"])); exc.retryable=False; raise exc
         with connect() as conn:
-            meta.update({"lyrics":lyrics,"music_result":result,"music_mode":"instrumental_procedural" if procedural_primary else "provider_generated","thumbnail":image,"video":video,
+            meta.update({"lyrics":lyrics,"music_result":result,"music_mode":"instrumental_procedural" if procedural_primary else "provider_generated","genre":music_genre,"tags":profile.tags,"thumbnail":image,"video":video,
                          "copyright_status":"unverified","copyright_scan_status":"requires_review","third_party_content":True,"third_party_rights_cleared":False,
                          "policy_status":"pass","audience_classification":"not_made_for_kids","spam_risk":False,"deceptive_risk":False,"human_review_required":True,
                          "ai_disclosure_required":False})
