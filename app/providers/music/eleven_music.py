@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import math
 import re
 from pathlib import Path
 
@@ -54,7 +55,7 @@ class ElevenMusicAdapter(ProviderAdapter):
             words = text.split()
             if not words:
                 continue
-            parts = max(1, (len(words) + 179) // 180)
+            parts = max(1, (len(words) + 179) // 180, math.ceil(duration_seconds / 120))
             per_part = max(1, (len(words) + parts - 1) // parts)
             for index in range(0, len(words), per_part):
                 suffix = f" (part {len(chunks_text) + 1})" if parts > 1 else ""
