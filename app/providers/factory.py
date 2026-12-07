@@ -28,7 +28,7 @@ def build_adapter(provider):
     if adapter == "espeak":
         return EspeakTTSAdapter(pid)
     if adapter == "ace_step":
-        return ACEStepAdapter(pid, meta.get("base_url"), meta.get("api_key_env", "ACESTEP_API_KEY"))
+        return ACEStepAdapter(pid, os.getenv("ACESTEP_BASE_URL") or meta.get("base_url"), meta.get("api_key_env", "ACESTEP_API_KEY"))
     if adapter == "http_music":
         return HTTPMusicAdapter(pid, meta["base_url"], meta.get("api_key_env"), meta.get("generate_path", "/generate"), meta.get("poll_path", "/result"))
     if adapter == "http_image":
