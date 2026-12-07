@@ -9,7 +9,7 @@ from app.content.music_genres import GENRES, classify_profile_genre, normalize_g
         ("genre:sad", "sad"), ("genre:party", "party"),
         ("genre:motivation", "motivation"), ("genre:workout", "workout"),
         ("genre:lo-fi", "lo_fi"), ("genre:hip-hop", "hip_hop"),
-        ("genre:afrobeats", "afrobeat"),
+        ("genre:afrobeats", "afrobeat"), ("genre:R&B", "r_and_b"),
     ],
 )
 def test_explicit_genre_tags_are_respected(tag, expected):
@@ -39,7 +39,7 @@ def test_unmatched_profile_is_not_mislabelled_as_motivation():
 
 def test_classifier_uses_word_boundaries():
     # "love" must not match the substring in "gloves".
-    assert classify_profile_genre(musical_direction="gloves and strings") == "other"
+    assert classify_profile_genre(musical_direction="gloves and quiet") == "other"
 
 
 def test_taxonomy_is_broad_and_aliases_normalize():
@@ -47,6 +47,7 @@ def test_taxonomy_is_broad_and_aliases_normalize():
     assert normalize_genre("Lo-Fi") == "lo_fi"
     assert normalize_genre("Hip-Hop") == "hip_hop"
     assert normalize_genre("Afrobeats") == "afrobeat"
+    assert normalize_genre("R&B") == "r_and_b"
 
 
 def test_unknown_genre_is_rejected():
