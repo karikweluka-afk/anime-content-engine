@@ -3,14 +3,14 @@ import re
 
 
 def _compact_excerpt(text):
-    return re.sub(r"\\s+", " ", str(text or "")[:1800])
+    return re.sub(r"\s+", " ", str(text or "")[:1800])
 
 
 def build_script_prompt(brief, research_package):
     facts = research_package.get("facts", [])
     sources = research_package.get("event", {}).get("sources", [])
     source_lines = "\n".join(
-        f"- S{idx}: id={s['id']} | title={s.get('title') or ''} | url={s.get('url') or ''} | excerpt={re.sub(r'\\s+', ' ', (s.get('raw_text') or '')[:1800])}"
+        f"- S{idx}: id={s['id']} | title={s.get('title') or ''} | url={s.get('url') or ''} | excerpt={_compact_excerpt(s.get('raw_text'))}"
         for idx, s in enumerate(sources, 1)
     ) or "- No external source records were collected."
     fact_lines = "\n".join(
