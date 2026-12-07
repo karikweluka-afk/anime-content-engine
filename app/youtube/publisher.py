@@ -55,5 +55,20 @@ class PublicationStore:
         now=datetime.now(timezone.utc).isoformat()
         with database.connect() as conn:
             conn.execute("UPDATE publications SET status='failed',metadata_json=? WHERE id=?", (__import__('json').dumps({'error': str(error), 'failed_at': now}), publication_id))
+
+    def mark_unknown(self, publication_id, error):
+        now = datetime.now(timezone.utc).isoformat()
+        with database.connect() as conn:
+            row = conn.execute("SELECT metadata_json FROM publications WHERE id=?", (publication_id,)).fetchone()
+            metadata = __import__("json").loads(row["metadata_json"] or "{}") if row else {}
+            metadata.update({
+                "outcome_unknown": True,
+                "error": str(error),
+                "reconciliation_required_at": now,
+            })
+            conn.execute(
+                "UPDATE publications SET metadata_json=? WHERE id=? AND status='publishing'",
+                (__import__("json").dumps(metadata, sort_keys=True), publication_id),
+            )
 class MockYouTubePublisher:
     async def publish(self,video_path,metadata): return PublishResult('mock-video','published',raw={'video_path':str(video_path),'metadata':metadata})
