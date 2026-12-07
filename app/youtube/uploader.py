@@ -8,6 +8,7 @@ class UploadOutcomeUnknown(RuntimeError):
     """The remote upload may have completed; never start a duplicate upload."""
 
     outcome_unknown = True
+    retryable = False
 
 
 class YouTubeResumableUploader:
