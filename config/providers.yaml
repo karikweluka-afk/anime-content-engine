@@ -91,6 +91,20 @@ providers:
       pool_priority: 20
     capacity: {}
 
+  # Paid vocal-music fallback. Enable for monetized output only when the
+  # active ElevenLabs subscription grants the required commercial rights.
+  - id: eleven-music
+    kind: music
+    adapter: eleven_music
+    capabilities: [music_generation]
+    license_status: requires_review
+    enabled: true
+    metadata:
+      api_key_env: ELEVENLABS_API_KEY
+      model: music_v2_5
+      pool_priority: 20
+    capacity: {}
+
   - id: ace-step
     kind: music
     adapter: ace_step
