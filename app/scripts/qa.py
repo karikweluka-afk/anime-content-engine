@@ -67,6 +67,12 @@ def validate_script(narration: str, target_seconds=50, *, claims=None, source_id
             if not isinstance(fids, list):
                 issues.append(f"claim {i+1} fact_ids must be a list")
                 fids = []
+            if any(not isinstance(value, str) for value in sids):
+                issues.append(f"claim {i+1} source_ids must contain strings")
+                sids = []
+            if any(not isinstance(value, str) for value in fids):
+                issues.append(f"claim {i+1} fact_ids must contain strings")
+                fids = []
             if not sids and not fids:
                 issues.append(f"claim {i+1} has no evidence")
             if not _valid_ids(sids, source_ids):
@@ -85,6 +91,9 @@ def validate_script(narration: str, target_seconds=50, *, claims=None, source_id
                     continue
                 evidence_source = evidence_item.get("source_id")
                 quote = evidence_item.get("quote")
+                if not isinstance(evidence_source, str):
+                    issues.append(f"claim {i+1} evidence source ID must be a string")
+                    continue
                 if evidence_source not in source_ids:
                     issues.append(f"claim {i+1} evidence references an unknown source")
                     continue

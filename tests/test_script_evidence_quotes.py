@@ -40,3 +40,24 @@ def test_script_qa_rejects_unmapped_narration_sentence():
     )
     assert not result.approved
     assert any("does not cover every narration sentence" in issue for issue in result.issues)
+
+
+def test_script_qa_rejects_malformed_claim_evidence_without_crashing():
+    narration = "The hero awakens a new power and defeats the enemy. " * 8
+    malformed = {
+        "text": "The hero awakens a new power and defeats the enemy.",
+        "source_ids": [{"forged": "id"}],
+        "fact_ids": [],
+        "evidence": ["not-an-object"],
+    }
+    result = validate_script(
+        narration,
+        50,
+        claims=[malformed] * 8,
+        source_ids=["source-1"],
+        fact_ids=[],
+        source_texts={"source-1": narration},
+    )
+    assert not result.approved
+    assert any("must contain strings" in issue for issue in result.issues)
+    assert any("not an object" in issue for issue in result.issues)
