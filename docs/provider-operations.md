@@ -1,0 +1,31 @@
+# Provider operations and free-tier limits
+
+The provider router is designed to prefer approved free inference and fall back when a provider is rate-limited. Free plans are quotas, not guaranteed capacity or an SLA; the provider's current console and terms take precedence over these notes.
+
+## Current text-generation routes
+
+1. **OpenRouter** — `google/gemma-4-26b-a4b-it:free`. The model is listed as a free variant and Gemma 4 is published under Apache 2.0. The OpenRouter free-model limit is 20 requests/minute and 50 requests/day for accounts with fewer than USD 10 in lifetime purchased credits; the daily limit rises to 1,000 after the threshold. Since the project is intended to remain no-spend, plan around the lower 50/day cap. Failed attempts count against that cap.
+2. **Groq** — `openai/gpt-oss-20b`. Groq's free-plan table lists 30 requests/minute, 1,000/day, 8,000 tokens/minute and 200,000 tokens/day. Limits are organization-level and the exact values shown in the user's Groq console are authoritative.
+
+The model license and the inference host's API terms are separate. Apache 2.0 permits commercial use of Gemma 4 weights, but it does not grant rights to third-party story material, source images, music, or trademarks.
+
+## Routing and quota recovery
+
+- OpenRouter has the higher routing priority; Groq is the fallback.
+- A 429 response is treated as transient. The router honors `Retry-After` or the provider's reset header, marks the provider temporarily degraded, and returns it to service after the cooldown/reset.
+- Groq request quota is reconciled from its response headers. Token ceilings are enforced by the upstream 429 response; the router cools down and tries the next eligible provider.
+- OpenRouter free variants do not include successful-response rate-limit headers. On 429, the engine parses OpenRouter's `X-RateLimit-Reset` Unix-millisecond timestamp.
+- Do not create extra API keys to evade limits. OpenRouter's limits are account/global, and Groq's are organization-level.
+- Check the OpenRouter key metadata endpoint and provider consoles before a large batch. Do not add credits or upgrade a plan unless the owner explicitly approves spending.
+
+## Other capabilities and hard stops
+
+- Local eSpeak NG is the no-API-cost narration fallback. It is synthetic speech, not a voice clone.
+- Procedural artwork is the no-API-cost image fallback. It is not a substitute for licensed anime artwork.
+- Brave Search is an optional paid search integration and remains disabled unless its key and licensing review are supplied. The research pipeline can fetch configured official source URLs directly.
+- The music pipeline remains disabled by default. There is no currently verified, permanently free commercial vocal-music API configured. Do not enable paid Eleven Music or external GPU/ACE-Step compute without explicit budget approval.
+- The engine blocks publication when source evidence, rights status, commercial asset licensing, or YouTube policy review is insufficient. A model's license does not clear copyrighted anime/manga material.
+
+## Owner configuration
+
+Set provider keys only in the server-side `.env` file. Never commit them, paste them into chat, or place them in GitHub Actions logs. Keep `ALLOW_PAID_PROVIDERS=0` unless the owner explicitly authorizes a budget. Run `python scripts/provider_probe.py` for a local credential-presence report; avoid `--live` during routine checks because live probes consume quota.

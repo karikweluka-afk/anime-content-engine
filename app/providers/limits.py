@@ -29,9 +29,21 @@ def duration_seconds(value: str | None) -> float | None:
 
 
 def reset_at_from_headers(headers) -> str | None:
-    raw = headers.get("x-ratelimit-reset-requests") or headers.get("x-ratelimit-reset")
+    groq_reset = headers.get("x-ratelimit-reset-requests")
+    openrouter_reset = headers.get("x-ratelimit-reset")
+    raw = groq_reset or openrouter_reset
     if not raw:
         return None
+    if openrouter_reset and not groq_reset:
+        # OpenRouter documents X-RateLimit-Reset as Unix epoch milliseconds.
+        try:
+            epoch = float(openrouter_reset)
+            if epoch > 1_000_000_000_000:
+                epoch /= 1000.0
+            if epoch > 1_000_000_000:
+                return datetime.fromtimestamp(epoch, timezone.utc).isoformat()
+        except (ValueError, OverflowError, OSError):
+            pass
     seconds = duration_seconds(raw)
     if seconds is not None:
         return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat()

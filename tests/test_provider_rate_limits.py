@@ -106,3 +106,20 @@ def test_provider_registry_restores_quota_at_reset_without_reenabling_disabled_p
     )
     assert all(row["id"] != "disabled" for row in registry.available("text_generation"))
     assert registry.get("disabled")["health"] == "disabled"
+
+
+def test_openrouter_reset_header_is_unix_epoch_milliseconds():
+    epoch_ms = (datetime.now(timezone.utc) + timedelta(hours=1)).timestamp() * 1000
+    parsed = datetime.fromisoformat(
+        reset_at_from_headers({"x-ratelimit-reset": str(int(epoch_ms))})
+    )
+    assert parsed > datetime.now(timezone.utc) + timedelta(minutes=59)
+    assert parsed < datetime.now(timezone.utc) + timedelta(hours=1, minutes=1)
+
+
+def test_groq_reset_header_remains_a_relative_duration():
+    parsed = datetime.fromisoformat(
+        reset_at_from_headers({"x-ratelimit-reset-requests": "90s"})
+    )
+    assert parsed > datetime.now(timezone.utc) + timedelta(seconds=89)
+    assert parsed < datetime.now(timezone.utc) + timedelta(seconds=91)
