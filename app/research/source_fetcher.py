@@ -106,16 +106,18 @@ class SourceFetcher:
         parsed = urlparse(url)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ValueError("unsupported source URL")
-        if _is_literal_private(parsed.hostname) or _is_literal_private(parsed.hostname) or (self.transport is None and not _is_public_host(parsed.hostname)):
-            raise ValueError("private/local source URL blocked")
+        if parsed.username or parsed.password:
+            raise ValueError("source URLs must not contain embedded credentials")
+        if _is_literal_private(parsed.hostname) or (self.transport is None and not _is_public_host(parsed.hostname)):
+            raise ValueError("private/local or unresolved source URL blocked")
 
         headers = {"User-Agent": self.user_agent, "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5"}
         current_url = url
         async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False, headers=headers, transport=self.transport) as client:
             for _ in range(self.max_redirects + 1):
                 parsed = urlparse(current_url)
-                if parsed.scheme not in {"http", "https"} or not parsed.hostname or _is_literal_private(parsed.hostname) or (self.transport is None and not _is_public_host(parsed.hostname)):
-                    raise ValueError("redirect to private/local source blocked")
+                if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or _is_literal_private(parsed.hostname) or (self.transport is None and not _is_public_host(parsed.hostname)):
+                    raise ValueError("redirect to private/local or credentialed source blocked")
                 response = await client.get(current_url)
                 if response.is_redirect:
                     location = response.headers.get("location")

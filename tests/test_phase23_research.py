@@ -94,3 +94,30 @@ def test_fact_crosscheck_persists_conflict_and_support():
     assert "secondary" in egg[3]
     assert elbaf[1] == "conflicted"
     assert "official" in elbaf[3]
+
+
+def test_source_fetcher_fails_closed_when_dns_resolution_fails(monkeypatch):
+    import socket
+    from app.research import source_fetcher
+
+    def unresolved(*args, **kwargs):
+        raise socket.gaierror("simulated DNS failure")
+
+    monkeypatch.setattr(source_fetcher.socket, "getaddrinfo", unresolved)
+    fetcher = SourceFetcher()
+    try:
+        asyncio.run(fetcher.fetch("https://unresolved.example.test/source"))
+    except ValueError as exc:
+        assert "private/local or unresolved" in str(exc)
+    else:
+        raise AssertionError("unresolved host was not blocked")
+
+
+def test_source_fetcher_rejects_embedded_url_credentials():
+    fetcher = SourceFetcher()
+    try:
+        asyncio.run(fetcher.fetch("https://user:password@example.test/source"))
+    except ValueError as exc:
+        assert "embedded credentials" in str(exc)
+    else:
+        raise AssertionError("credentialed source URL was not blocked")
