@@ -358,7 +358,7 @@ class Workflow:
                    WHERE c.type='music_longform' AND c.status IN ('ready_to_publish','published')""",
             ).fetchall()
         published_video_ids = [str(row["youtube_video_id"]) for row in rows]
-        end_date = datetime.now(timezone.utc).date()
+        end_date = datetime.now(timezone.utc).date() - timedelta(days=1)
         start_date = end_date - timedelta(days=89)
         views_by_video = {}
         # Query only the channel's published music IDs, in bounded batches, so
