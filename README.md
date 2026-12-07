@@ -251,3 +251,10 @@ Compilation request example:
 ```
 
 Compilations are also held for human rights and audience review before YouTube upload.
+
+
+## Optional hosted vocal music provider
+
+A second long-form music adapter, `eleven-music`, uses the official Eleven Music API with `music_v2_5` composition plans, section-level lyrics and durations. It supports vocal generation and up to five-minute tracks. The API is available to paid ElevenLabs subscribers; commercial rights depend on the active subscription tier. Its provider entry therefore remains `requires_review` by default. Set `ELEVENLABS_API_KEY`, confirm the subscription's commercial-use grant, then change only this provider's `license_status` to `commercial_ok` if the plan permits the intended YouTube use. The API's free website access is not the same as API access.
+
+The adapter is a paid fallback behind ACE-Step. It does not remove the requirement to review character-related rights or the final release before publication.
