@@ -20,7 +20,11 @@ class YouTubeAPIError(RuntimeError):
     def __init__(self, status_code, message):
         super().__init__(message)
         self.status_code = int(status_code)
-        self.retryable = self.status_code in {408, 429}
+        self.retryable = self.status_code in {408, 429} or (
+            self.status_code == 403 and any(
+                reason in message for reason in ("rateLimitExceeded", "userRateLimitExceeded")
+            )
+        )
 
 
 class YouTubeResumableUploader:

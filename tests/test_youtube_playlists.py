@@ -341,3 +341,14 @@ async def test_playlist_item_insert_retries_without_position_for_non_manual_play
     assert result["id"] == "playlist-item-appended"
     assert seen[0]["snippet"]["position"] == 4
     assert "position" not in seen[1]["snippet"]
+
+
+def test_youtube_rate_limit_403_is_retryable_but_quota_exhaustion_is_not():
+    from app.youtube.uploader import YouTubeAPIError
+
+    rate_limited = YouTubeAPIError(403, '{"reason":"rateLimitExceeded"}')
+    quota_exhausted = YouTubeAPIError(403, '{"reason":"quotaExceeded"}')
+    permission_denied = YouTubeAPIError(403, '{"reason":"playlistItemsNotAccessible"}')
+    assert rate_limited.retryable is True
+    assert quota_exhausted.retryable is False
+    assert permission_denied.retryable is False
