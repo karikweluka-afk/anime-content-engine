@@ -184,7 +184,7 @@ def test_ambiguous_publication_can_be_reconciled_as_uploaded(client):
             "decision": "uploaded",
             "reviewer": "channel-owner",
             "evidence": "Verified this video in YouTube Studio.",
-            "video_id": "verified-video-id",
+            "video_id": "dQw4w9WgXcQ",
         },
     )
     assert response.status_code == 200
