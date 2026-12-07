@@ -58,6 +58,7 @@ async def upsert_character(request: CharacterProfileRequest, _auth=Depends(requi
 @router.post("/plan", status_code=202)
 async def plan_music(
     limit: int = Query(default=3, ge=1, le=20),
+    force: bool = Query(default=False),
     _auth=Depends(require_api_key),
 ):
     with connect() as conn:
@@ -69,12 +70,12 @@ async def plan_music(
         )
     job_id = JobQueue().enqueue(
         "plan_music",
-        {"limit": limit},
+        {"limit": limit, "force": force},
         priority=70,
         idempotency_key=None,
         compute_class="light",
     )
-    return {"ok": True, "job_id": job_id, "profiles_available": count, "limit": limit}
+    return {"ok": True, "job_id": job_id, "profiles_available": count, "limit": limit, "force": force}
 
 
 @router.get("/releases")
