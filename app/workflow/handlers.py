@@ -232,8 +232,8 @@ class Workflow:
                 f"""SELECT c.id,v.video_path
                     FROM content_items c
                     JOIN longform_videos v ON v.content_id=c.id
-                    WHERE c.type='music_longform' AND c.id IN ({placeholders})
-                      AND v.status='rendered'""",
+                    WHERE c.type='music_longform' AND c.status IN ('ready_to_publish','published')
+                      AND c.id IN ({placeholders}) AND v.status='rendered'""",
                 content_ids,
             ).fetchall()
         by_id = {row["id"]: row["video_path"] for row in rows}
