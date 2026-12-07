@@ -122,6 +122,10 @@ class YouTubeResumableUploader:
                 if video_id in await self.list_playlist_video_ids(playlist_id):
                     return {"video_id": video_id, "already_present": True}
                 raise PlaylistMutationOutcomeUnknown(f"Adding video {video_id} has an unknown outcome") from exc
+            if response.status_code >= 500:
+                if video_id in await self.list_playlist_video_ids(playlist_id):
+                    return {"video_id": video_id, "already_present": True}
+                raise PlaylistMutationOutcomeUnknown(f"Adding video {video_id} has an unknown outcome: HTTP {response.status_code}")
         if response.status_code >= 400:
             if video_id in await self.list_playlist_video_ids(playlist_id):
                 return {"video_id": video_id, "already_present": True}
