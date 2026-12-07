@@ -73,7 +73,7 @@ class ProductionEngine:
         if not visual_path.exists():
             raise RuntimeError("image provider returned without creating the requested file")
         self.assets.register("image", visual_path, license_status="commercial_ok",
-                             metadata={"provider_id": provider_id, "content_id": content_id,"rights_cleared":True,"rights_basis":"provider_commercial_license_verified","third_party_content":False,"ai_generated":True,"ai_realistic":False})
+                             metadata={"provider_id": provider_id, "content_id": content_id,"rights_cleared":True,"rights_basis":"provider_commercial_license_verified","third_party_content":False,"ai_generated":provider_id != "procedural-art","generation_method":"procedural" if provider_id == "procedural-art" else "hosted_image_model","ai_realistic":False})
         manifest.visual_paths = [str(visual_path)]
         manifest.state = ProductionState.ASSETS_READY.value
         self._save_manifest(manifest)
