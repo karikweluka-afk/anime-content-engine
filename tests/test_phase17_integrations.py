@@ -86,11 +86,11 @@ async def test_ace_step_async_task_flow(tmp_path, monkeypatch):
     adapter.http = FakeHTTP([
         FakeResponse(data=task_data),
         FakeResponse(data=result_data),
-        FakeResponse(content=b"MP3DATA"),
+        FakeResponse(content=b"MP3DATA" + (b"\\x00" * 2048)),
     ])
     out = tmp_path / "song.mp3"
     result = await adapter.execute("music_generation", {"prompt": "dark trap", "output_path": str(out), "poll_seconds": 0})
-    assert out.read_bytes() == b"MP3DATA"
+    assert out.read_bytes() == b"MP3DATA" + (b"\\x00" * 2048)
     assert result.metadata["task_id"] == "t1"
 
 
