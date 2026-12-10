@@ -133,8 +133,12 @@ class ACEStepAdapter(ProviderAdapter):
                     poll_data = self._unwrap(poll_response.json())
                     entries = poll_data if isinstance(poll_data, list) else []
                     last_poll_error = None
-                except ProviderError:
-                    raise
+                except ProviderError as exc:
+                    # A task was already accepted; never refund/requeue it just
+                    # because the server reports an error while polling.
+                    raise ProviderError(
+                        str(exc), retryable=False, consumed=True
+                    ) from exc
                 except Exception as exc:
                     # The generation task already exists. Retry transient poll
                     # failures without submitting a duplicate generation task.
