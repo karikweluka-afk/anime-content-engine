@@ -86,6 +86,7 @@ async def test_ace_step_async_task_flow(tmp_path, monkeypatch):
     adapter.http = FakeHTTP([
         FakeResponse(data=task_data),
         FakeResponse(data=result_data),
+    # Keep the mocked payload above the adapter's minimum audio-size guard.
         FakeResponse(content=b"MP3DATA" + (b"x" * 2048)),
     ])
     out = tmp_path / "song.mp3"
