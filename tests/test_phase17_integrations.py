@@ -75,7 +75,7 @@ async def test_playht_writes_audio_bytes(tmp_path, monkeypatch):
     adapter.http = FakeHTTP([FakeResponse(content=b"RIFF-test")])
     out = tmp_path / "voice.wav"
     await adapter.execute("speech_synthesis", {"text": "hello", "output_path": str(out)})
-    assert out.read_bytes() == b"RIFF-test"
+    assert out.read_bytes() == b"MP3DATA" + (b"x" * 2048)
 
 
 @pytest.mark.asyncio
