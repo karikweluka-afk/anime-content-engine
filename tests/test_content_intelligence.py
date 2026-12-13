@@ -101,3 +101,26 @@ def test_research_stage_blocks_when_sources_lack_verified_facts():
             "SELECT COUNT(*) AS n FROM jobs WHERE type='generate_script'"
         ).fetchone()["n"]
     assert queued_scripts == 0
+
+
+def test_planner_emits_two_focused_shorts_when_two_angles_have_strong_evidence():
+    _, event_id = ReleaseStore().insert(make_event("A brutal battle ends in a shocking death"))
+    sid = ResearchCollector().store(
+        "article", "https://example.test/multi", "Battle and death",
+        "The rivals clash in a brutal battle. One fighter is killed and dies after the final attack.",
+    )
+    with connect() as conn:
+        conn.execute("INSERT INTO release_event_sources VALUES (?,?)", (event_id, sid))
+    created = ContentPlanner().plan_recent()
+    assert len(created) == 3
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT type,metadata_json FROM content_items WHERE source_event_id=?",
+            (event_id,),
+        ).fetchall()
+    focused = {
+        json.loads(row["metadata_json"])["content_angle"]
+        for row in rows if row["type"] == "big_moment"
+    }
+    assert focused == {"death", "fight"}
+    assert ContentPlanner().plan_recent() == []

@@ -111,7 +111,7 @@ async def test_youtube_uploader_uses_resumable_chunks(tmp_path):
         async def __aenter__(self): return self
         async def __aexit__(self, *args): pass
         async def post(self, *args, **kwargs):
-            seen.append(("post", kwargs)); return FakeResponse(headers={"location": "https://upload.test/session"})
+            seen.append(("post", kwargs)); return FakeResponse(headers={"location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=test"})
         async def put(self, url, **kwargs):
             seen.append(("put", kwargs["headers"]))
             if kwargs["headers"]["Content-Range"].startswith("bytes 0-"):
@@ -121,7 +121,7 @@ async def test_youtube_uploader_uses_resumable_chunks(tmp_path):
     old = mod.httpx.AsyncClient
     mod.httpx.AsyncClient = lambda **kwargs: Client()
     try:
-        result = await uploader.publish(video, VideoMetadata("T", "D", ["a"], privacy="private"))
+        result = await uploader.publish(video, VideoMetadata("T", "D", ["a"], privacy_status="private"))
     finally:
         mod.httpx.AsyncClient = old
     assert result.external_id == "abc123"
@@ -222,6 +222,7 @@ async def test_durable_workflow_chains_release_to_publish(tmp_path, monkeypatch)
             rights_status="original",
             rights_evidence="The test fixture contains original commentary and synthetic media only.",
             audience_classification="not_made_for_kids",
+            ai_disclosed=True,
         ),
         _auth=None,
     )

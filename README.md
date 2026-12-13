@@ -2,6 +2,16 @@
 
 Modular cloud-oriented automation engine for anime/manga Shorts and character-driven music production.
 
+## DEAD SERVER — full 2D character animation
+
+The Anime Villain original series now has a separate rigged 2D character-animation path. It uses reusable articulated undead, holy knight, holy maiden and princess puppets, with animated movement, combat poses, weapons, magic effects, scene backgrounds, speech panels, narration and timed subtitles. The local renderer uses Pillow and FFmpeg and bypasses per-shot hosted image generation.
+
+See [the rigged 2D animation design](docs/rigged-2d-animation.md) and [the DEAD SERVER creative bible](docs/dead-server-creative-bible.md).
+
+The 2D cutout approach is selected over 3D for the first production season because the recurring cast and locations can be reused with lower asset-creation and cloud-rendering costs. It is actual articulated character animation, but deliberately not represented as studio hand-drawn frame-by-frame anime. A dedicated art pass is still required to replace the initial procedural vector-like character parts with refined production assets.
+
+Remote free text providers require explicit provider-specific confirmation and are capped by an application-level UTC daily request limit. Unknown provider timeouts retain their quota reservation. Paid generation remains blocked. Payout entries are manual operator attestations with evidence references; the application does not independently verify platform payments. All generated episodes remain in human review and animated Shorts remain opt-in.
+
 ## Phase 16 — deterministic production pipeline
 
 The engine now has an end-to-end short-production layer while keeping expensive generation behind the shared provider pool.
@@ -42,7 +52,7 @@ The included TTS/image adapters are deterministic test adapters. Real hosted pro
 
 ## Testing
 
-The Phase 16 suite contains **41 passing tests** covering persistence, concurrency, provider pooling, release detection, scheduling, research, scripts, production state, end-to-end media production, FFmpeg output, media QA, and API authentication.
+The original Phase 16 baseline recorded 41 passing tests at that stage. The current expanded suite is larger; do not treat that historical count as a current green build. Check the latest GitHub Actions run before release.
 
 A concurrent end-to-end production stress test also produced multiple Shorts simultaneously without oversubscribing the configured TTS/image resource pools.
 
@@ -54,7 +64,7 @@ Real provider connections should still be introduced through provider-specific c
 pip install -r requirements.txt
 pip install -r requirements-dev.txt
 pytest -q
-uvicorn app.main:app --host 0.0.0.0 --port 8080
+uvicorn app.main:app --host 127.0.0.1 --port 8080
 ```
 
 Set `ACE_API_KEY` before exposing the job API.

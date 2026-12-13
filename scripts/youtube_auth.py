@@ -99,6 +99,7 @@ def main():
             return response.json()
 
     token = asyncio.run(exchange())
+    token["expires_at"] = time.time() + int(token.get("expires_in", 3600))
     if not token.get("refresh_token"):
         raise RuntimeError("Google did not return a refresh token; revoke app access and authorize again with consent")
     path = "data/secrets/youtube_token.json"

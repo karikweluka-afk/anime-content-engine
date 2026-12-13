@@ -11,7 +11,7 @@ class FFmpegRenderer:
         return shutil.which(self.ffmpeg) is not None
 
     def render(self, *, audio, visuals, output, width=1080, height=1920, fps=30,
-               visual_durations=None, subtitle_path=None):
+               visual_durations=None, subtitle_path=None, motion=False):
         """Render a vertical short from a timed sequence of distinct stills.
 
         A single path remains supported for callers that intentionally need one
@@ -44,10 +44,20 @@ class FFmpegRenderer:
         labels = []
         for index in range(len(image_paths)):
             label = f"shot{index}"
-            filters.append(
-                f"[{index}:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
-                f"crop={width}:{height},setsar=1,fps={fps},format=yuv420p[{label}]"
-            )
+            if motion:
+                # Subtle Ken Burns movement keeps still artwork visually alive
+                # without pretending to be frame-by-frame character animation.
+                filters.append(
+                    f"[{index}:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
+                    f"crop={width}:{height},setsar=1,fps={fps},"
+                    f"zoompan=z='min(zoom+0.0006,1.06)':d=1:s={width}x{height}:fps={fps},"
+                    f"format=yuv420p[{label}]"
+                )
+            else:
+                filters.append(
+                    f"[{index}:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
+                    f"crop={width}:{height},setsar=1,fps={fps},format=yuv420p[{label}]"
+                )
             labels.append(f"[{label}]")
         if len(labels) == 1:
             filters.append(f"{labels[0]}null[vbase]")

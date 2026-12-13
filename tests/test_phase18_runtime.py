@@ -45,7 +45,7 @@ def test_analytics_response_mapping():
     try:
         rows=asyncio.run(client.query_video_daily('ch',date(2026,9,28),date(2026,9,28)))
         assert rows==[{'day':'2026-09-28','video':'v1','views':12}]
-        assert fake.calls[0][1]['dimensions']=='day,video'
+        assert [call[1]['dimensions'] for call in fake.calls] == ['video', 'day,video']
     finally: mod.httpx.AsyncClient=old
 
 

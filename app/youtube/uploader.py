@@ -1,4 +1,5 @@
 from pathlib import Path
+from urllib.parse import urlparse
 import httpx
 from app.youtube.oauth import YouTubeOAuth
 from app.youtube.publisher import PublishResult
@@ -30,6 +31,7 @@ class YouTubeAPIError(RuntimeError):
 class YouTubeResumableUploader:
     """Official YouTube resumable uploader with chunked transfer and retry."""
     INIT_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
+    MAX_THUMBNAIL_BYTES = 50 * 1024 * 1024
 
     def __init__(self, oauth=None, timeout=120, chunk_size=8 * 1024 * 1024):
         self.oauth = oauth or YouTubeOAuth()
@@ -38,7 +40,7 @@ class YouTubeResumableUploader:
 
 
     async def _playlist_request(self, method, url, *, token, **kwargs):
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False) as client:
             return await client.request(
                 method, url, headers={"Authorization": f"Bearer {token}"}, **kwargs
             )
@@ -69,7 +71,7 @@ class YouTubeResumableUploader:
         token = await self.oauth.access_token()
         result = set()
         page_token = None
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False) as client:
             while True:
                 params = {"part": "snippet", "playlistId": playlist_id, "maxResults": 50}
                 if page_token:
@@ -137,6 +139,29 @@ class YouTubeResumableUploader:
         return response.json()
 
 
+    async def upload_thumbnail(self, video_id, thumbnail_path, token):
+        if not thumbnail_path:
+            return {"status": "not_requested"}
+        path = Path(thumbnail_path)
+        if not path.is_file():
+            return {"status": "failed", "error": "thumbnail file does not exist"}
+        if path.stat().st_size <= 0 or path.stat().st_size > self.MAX_THUMBNAIL_BYTES:
+            return {"status": "failed", "error": "thumbnail must be non-empty and no larger than 50 MB"}
+        content_type = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False) as client:
+                response = await client.post(
+                    "https://www.googleapis.com/upload/youtube/v3/thumbnails/set",
+                    params={"videoId": video_id, "uploadType": "media"},
+                    headers={"Authorization": f"Bearer {token}", "Content-Type": content_type},
+                    content=path.read_bytes(),
+                )
+        except httpx.TransportError as exc:
+            return {"status": "unknown", "error": str(exc)[:400]}
+        if response.status_code >= 400:
+            return {"status": "failed", "error": f"HTTP {response.status_code}: {response.text[:500]}"}
+        return {"status": "uploaded"}
+
     async def publish(self, video_path, metadata):
         path = Path(video_path)
         if not path.is_file():
@@ -155,7 +180,7 @@ class YouTubeResumableUploader:
         }
         headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8",
                    "X-Upload-Content-Type": "video/mp4", "X-Upload-Content-Length": str(path.stat().st_size)}
-        async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False) as client:
             try:
                 r = await client.post(self.INIT_URL, params={"part": "snippet,status"}, headers=headers, json=body)
             except httpx.TransportError as exc:
@@ -167,6 +192,17 @@ class YouTubeResumableUploader:
             upload_url = r.headers.get("location")
             if not upload_url:
                 raise UploadOutcomeUnknown("YouTube returned no resumable upload URL; reconcile before retrying")
+            parsed_upload_url = urlparse(upload_url)
+            if (
+                parsed_upload_url.scheme != "https"
+                or parsed_upload_url.hostname != "www.googleapis.com"
+                or parsed_upload_url.port not in (None, 443)
+                or parsed_upload_url.username is not None
+                or parsed_upload_url.password is not None
+                or parsed_upload_url.path.rstrip("/") != "/upload/youtube/v3/videos"
+                or parsed_upload_url.fragment
+            ):
+                raise RuntimeError("YouTube returned an unsafe resumable upload URL; refusing to send the OAuth token")
 
             total = path.stat().st_size
             offset = 0
@@ -202,4 +238,6 @@ class YouTubeResumableUploader:
         vid = result.get("id")
         if not vid:
             raise UploadOutcomeUnknown("YouTube may have accepted the video but returned no video id; reconcile before retrying")
+        thumbnail_result = await self.upload_thumbnail(vid, getattr(metadata, "thumbnail_path", None), token)
+        result["thumbnail_upload"] = thumbnail_result
         return PublishResult(external_id=vid, status="published", url=f"https://www.youtube.com/watch?v={vid}", raw=result)

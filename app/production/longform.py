@@ -1,4 +1,5 @@
 import hashlib, json, subprocess, uuid
+from PIL import Image, ImageDraw, ImageFont
 from pathlib import Path
 from datetime import datetime, timezone
 from app.database.database import connect
@@ -44,25 +45,104 @@ class LongformEngine:
                 ON CONFLICT(content_id) DO UPDATE SET title=excluded.title,lyrics=excluded.lyrics,prompt=excluded.prompt,duration_seconds=excluded.duration_seconds,provider_id=excluded.provider_id,audio_asset_id=excluded.audio_asset_id,status=excluded.status,updated_at=excluded.updated_at''',
                 (str(uuid.uuid4()),content_id,title,character,anime,lyrics,prompt,actual,pid,aid,'audio_ready','{}',now,now))
         return {'content_id':content_id,'audio_path':str(out),'duration_seconds':actual,'provider_id':pid,'asset_id':aid}
-    async def create_thumbnail(self, content_id, *, prompt):
-        out=self._dir(content_id)/'thumbnail.png'
-        pid,res=await self.router.execute('image_generation', {'prompt':prompt,'output_path':str(out),'content_id':content_id,'width':1920,'height':1080,'_resource_units':1}, commercial_only=True)
-        if not out.exists() or out.stat().st_size < 100: raise RuntimeError('Image provider returned invalid thumbnail')
-        local_original = pid == 'procedural-art'
-        aid=self.assets.register(
-            'thumbnail', out, license_status='commercial_ok',
-            metadata={
-                'provider_id': pid, 'content_id': content_id,
-                'rights_cleared': local_original,
-                'rights_basis': 'original_local_procedural_art' if local_original else 'provider_license_review_required',
-                'third_party_content': not local_original,
-                'third_party_rights_cleared': local_original,
-                'ai_generated': not local_original,
-                'generation_method': 'procedural' if local_original else 'hosted_image_model',
-                'ai_realistic': False,
-            },
+    async def create_thumbnail(self, content_id, *, prompt, title="Anime Villain", subtitle=""):
+        out = self._dir(content_id) / "thumbnail.png"
+        provider_id, _ = await self.router.execute(
+            "image_generation",
+            {"prompt": prompt, "output_path": str(out), "content_id": content_id,
+             "width": 1920, "height": 1080, "_resource_units": 1},
+            commercial_only=True,
         )
-        return {'path':str(out),'asset_id':aid,'provider_id':pid}
+        if not out.exists() or out.stat().st_size < 100:
+            raise RuntimeError("Image provider returned invalid thumbnail")
+        local_original = provider_id == "procedural-art"
+        rights = {
+            "rights_cleared": local_original,
+            "rights_basis": "original_local_procedural_art" if local_original else "provider_license_review_required",
+            "third_party_content": not local_original,
+            "third_party_rights_cleared": local_original,
+            "ai_generated": not local_original,
+            "generation_method": "procedural" if local_original else "hosted_image_model",
+            "ai_realistic": False,
+        }
+        # This is the actual full-frame artwork used as the music-video
+        # background, not a YouTube cover image. Keep its semantic asset type
+        # distinct so the visualizer rights gate can inspect it correctly.
+        asset_id = self.assets.register(
+            "image", out, license_status="commercial_ok",
+            metadata={"provider_id": provider_id, "content_id": content_id,
+                      "asset_role": "music_video_background", **rights},
+        )
+
+        # Separate YouTube cover derivative: the actual music video still uses
+        # exactly one unmodified background image for its entire duration.
+        youtube_thumbnail = self._dir(content_id) / "youtube-thumbnail.jpg"
+        with Image.open(out) as source:
+            canvas = source.convert("RGB").resize((1280, 720), Image.Resampling.LANCZOS)
+        overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay)
+        for y in range(390, 720):
+            alpha = int(105 + (y - 390) * 0.38)
+            draw.line((0, y, 1280, y), fill=(5, 5, 12, min(225, alpha)))
+        canvas = Image.alpha_composite(canvas.convert("RGBA"), overlay)
+        draw = ImageDraw.Draw(canvas)
+        font_paths = [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+            "C:/Windows/Fonts/arialbd.ttf",
+        ]
+        def load_font(size):
+            for font_path in font_paths:
+                try:
+                    return ImageFont.truetype(font_path, size)
+                except OSError:
+                    continue
+            return ImageFont.load_default()
+        brand_font = load_font(26)
+        title_text = " ".join(str(title or "Anime Villain").split())[:100]
+        title_size = 62
+        title_font = load_font(title_size)
+        def wrap_title(font):
+            lines, current = [], ""
+            for word in title_text.split():
+                candidate = (current + " " + word).strip()
+                if current and draw.textlength(candidate, font=font) > 1130:
+                    lines.append(current)
+                    current = word
+                else:
+                    current = candidate
+            if current:
+                lines.append(current)
+            if len(lines) > 2:
+                lines = lines[:2]
+                lines[-1] = lines[-1].rstrip(" .") + "…"
+            return lines
+        title_lines = wrap_title(title_font)
+        while title_size > 36 and any(draw.textlength(line, font=title_font) > 1130 for line in title_lines):
+            title_size -= 4
+            title_font = load_font(title_size)
+            title_lines = wrap_title(title_font)
+        draw.rounded_rectangle((64, 58, 330, 112), radius=12, fill=(8, 8, 16, 205))
+        draw.text((82, 70), "ANIME VILLAIN", font=brand_font, fill=(255, 255, 255, 255))
+        draw.multiline_text((64, 485), "\n".join(title_lines), font=title_font,
+                            fill=(255, 255, 255, 255), stroke_width=2,
+                            stroke_fill=(0, 0, 0, 190), spacing=8)
+        if subtitle:
+            draw.text((68, 645), " ".join(str(subtitle).split())[:70],
+                      font=load_font(28), fill=(225, 218, 255, 255))
+        canvas.convert("RGB").save(youtube_thumbnail, "JPEG", quality=88, optimize=True)
+        if youtube_thumbnail.stat().st_size > 2 * 1024 * 1024:
+            canvas.convert("RGB").save(youtube_thumbnail, "JPEG", quality=78, optimize=True)
+        youtube_asset_id = self.assets.register(
+            "thumbnail", youtube_thumbnail, license_status="commercial_ok",
+            metadata={"provider_id": provider_id, "content_id": content_id,
+                      "asset_role": "youtube_thumbnail", **rights},
+        )
+        return {
+            "path": str(out), "asset_id": asset_id, "provider_id": provider_id,
+            "youtube_thumbnail_path": str(youtube_thumbnail),
+            "youtube_thumbnail_asset_id": youtube_asset_id,
+        }
 
     def render_visualizer(self, content_id, audio_path, *, image_path, title='', output_name='longform.mp4'):
         safe_name=Path(output_name)
@@ -96,11 +176,38 @@ class LongformEngine:
         subprocess.run(cmd,check=True,capture_output=True)
         duration=self._probe(out)
         with connect() as c:
+            assets = c.execute(
+                "SELECT asset_type,license_status,metadata_json FROM assets"
+            ).fetchall()
             song=c.execute('SELECT id FROM songs WHERE content_id=?',(content_id,)).fetchone()
             sid=song['id'] if song else None
             now=datetime.now(timezone.utc).isoformat()
-            c.execute('''INSERT INTO longform_videos(id,song_id,content_id,video_path,duration_seconds,status,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(content_id) DO UPDATE SET video_path=excluded.video_path,duration_seconds=excluded.duration_seconds,status=excluded.status,updated_at=excluded.updated_at''', (str(uuid.uuid4()),sid,content_id,str(out),duration,'rendered',json.dumps({'waveform':waveform},sort_keys=True),now,now))
-        return {'video_path':str(out),'duration_seconds':duration,'waveform':waveform}
+        source_assets = []
+        for asset in assets:
+            try:
+                asset_meta = json.loads(asset['metadata_json'] or '{}')
+            except (TypeError, ValueError):
+                continue
+            if asset_meta.get('content_id') == content_id and asset['asset_type'] in {'music','image'}:
+                source_assets.append((asset, asset_meta))
+        rights_cleared = (
+            {asset['asset_type'] for asset, _ in source_assets} >= {'music','image'}
+            and all(asset['license_status'] == 'commercial_ok' and meta.get('rights_cleared') is True
+                    for asset, meta in source_assets)
+        )
+        self.assets.register(
+            'video', out,
+            license_status='commercial_ok' if rights_cleared else 'requires_review',
+            metadata={
+                'content_id': content_id, 'waveform': waveform,
+                'background_image_count': 1,
+                'third_party_content': not rights_cleared,
+                'rights_cleared': rights_cleared,
+            },
+        )
+        with connect() as c:
+            c.execute('''INSERT INTO longform_videos(id,song_id,content_id,video_path,duration_seconds,status,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(content_id) DO UPDATE SET video_path=excluded.video_path,duration_seconds=excluded.duration_seconds,status=excluded.status,updated_at=excluded.updated_at''', (str(uuid.uuid4()),sid,content_id,str(out),duration,'rendered',json.dumps({'waveform':waveform,'rights_cleared':rights_cleared},sort_keys=True),now,now))
+        return {'video_path':str(out),'duration_seconds':duration,'waveform':waveform,'rights_cleared':rights_cleared}
     def validate(self, video_path, *, min_seconds=30):
         d = self._probe(video_path)
         errors = []

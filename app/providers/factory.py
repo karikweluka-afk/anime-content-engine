@@ -20,7 +20,7 @@ def build_adapter(provider):
     adapter = provider["adapter"]; pid = provider["id"]
     if adapter == "gemini":
         return GeminiAdapter(pid, meta.get("api_key_env", "GEMINI_API_KEY"), meta.get("model", "gemini-3.6-flash"))
-    if adapter in {"groq", "openrouter"}:
+    if adapter in {"groq", "openrouter", "ollama"}:
         return OpenAICompatibleAdapter(pid, meta["base_url"], meta["api_key_env"], meta["model"])
     if adapter == "brave_search":
         return BraveSearchAdapter(pid, meta.get("api_key_env", "BRAVE_SEARCH_API_KEY"))

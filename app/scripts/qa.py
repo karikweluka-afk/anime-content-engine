@@ -33,6 +33,14 @@ def validate_script(narration: str, target_seconds=50, *, claims=None, source_id
         issues.append("script is substantially too short")
     if seconds > target_seconds * 1.5:
         issues.append("script is substantially too long")
+    sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", narration.strip()) if part.strip()]
+    if sentences:
+        opening = sentences[0]
+        opening_words = len(re.findall(r"\b[\w'-]+\b", opening))
+        if opening_words > 20:
+            issues.append("opening hook is too slow; first sentence exceeds 20 words")
+        if re.match(r"^(hey everyone|hey guys|welcome back|in today's video|today we are going to|today we're going to)", opening, re.I):
+            issues.append("opening starts with a greeting or generic introduction instead of a hook")
 
     banned = ["[insert", "TODO", "lorem ipsum", "as an ai", "according to my research"]
     for term in banned:

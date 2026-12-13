@@ -45,8 +45,28 @@ class JobQueue:
                                   job_id=job_id, idempotency_key=idempotency_key, compute_class=compute_class)
 
     def claim(self, lease_seconds=1800, *, worker_id=None, compute_classes=None):
+        compute_classes = tuple(compute_classes or ())
         with database.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            # Enforce registered remote-node heavy capacity inside the same
+            # write transaction as the claim, preventing concurrent claim races.
+            if worker_id and compute_classes:
+                node = conn.execute(
+                    "SELECT max_heavy_jobs FROM compute_nodes WHERE node_id=? AND healthy=1",
+                    (worker_id,),
+                ).fetchone()
+                heavy_classes = {"heavy", "music", "gpu"}
+                if node and set(compute_classes).intersection(heavy_classes):
+                    active_heavy = conn.execute(
+                        """SELECT COUNT(*) FROM jobs WHERE worker_id=? AND status='running'
+                           AND compute_class IN ('heavy','music','gpu')""",
+                        (worker_id,),
+                    ).fetchone()[0]
+                    if active_heavy >= max(1, int(node["max_heavy_jobs"] or 1)):
+                        compute_classes = tuple(c for c in compute_classes if c not in heavy_classes)
+                        if not compute_classes:
+                            conn.execute("COMMIT")
+                            return None
             params=[utcnow()]
             clause="status='pending' AND (next_run_at IS NULL OR next_run_at<=?)"
             if compute_classes:
@@ -79,36 +99,38 @@ class JobQueue:
 
     def complete(self, job_id, *, worker_id=None, lease_token=None):
         with database.connect() as conn:
-            clause = "id=? AND status='running'"
-            params = [job_id]
+            clause = "id=? AND status='running' AND lease_until>?"
+            params = [job_id, utcnow()]
             if worker_id is not None:
                 clause += " AND worker_id=?"; params.append(worker_id)
             if lease_token is not None:
                 clause += " AND lease_token=?"; params.append(lease_token)
-            conn.execute(f"""UPDATE jobs SET status='completed', completed_at=?, error=NULL,
+            cur = conn.execute(f"""UPDATE jobs SET status='completed', completed_at=?, error=NULL,
                 next_run_at=NULL, lease_until=NULL, heartbeat_at=NULL, worker_id=NULL, lease_token=NULL WHERE {clause}""", [utcnow(), *params])
+            return cur.rowcount == 1
 
     def fail(self, job_id, error, retry=True, *, worker_id=None, lease_token=None):
         with database.connect() as conn:
             row = conn.execute("SELECT attempts,max_attempts FROM jobs WHERE id=?", (job_id,)).fetchone()
             if row is None: raise KeyError(job_id)
-            clause = "id=? AND status='running'"; params = [job_id]
+            clause = "id=? AND status='running' AND lease_until>?"; params = [job_id, utcnow()]
             if worker_id is not None:
                 clause += " AND worker_id=?"; params.append(worker_id)
             if lease_token is not None:
                 clause += " AND lease_token=?"; params.append(lease_token)
             if retry and row["attempts"] < row["max_attempts"]:
-                conn.execute(f"""UPDATE jobs SET status='pending', error=?, next_run_at=?,
+                cur = conn.execute(f"""UPDATE jobs SET status='pending', error=?, next_run_at=?,
                     lease_until=NULL, heartbeat_at=NULL, worker_id=NULL, lease_token=NULL WHERE {clause}""", [str(error), retry_time(row["attempts"]), *params])
             else:
-                conn.execute(f"""UPDATE jobs SET status='failed', error=?, completed_at=?,
+                cur = conn.execute(f"""UPDATE jobs SET status='failed', error=?, completed_at=?,
                     lease_until=NULL, heartbeat_at=NULL, worker_id=NULL, lease_token=NULL WHERE {clause}""", [str(error), utcnow(), *params])
+            return cur.rowcount == 1
 
     def heartbeat(self, job_id, lease_seconds=1800, *, worker_id=None, lease_token=None):
         now = datetime.now(timezone.utc)
         lease = (now + timedelta(seconds=lease_seconds)).isoformat()
         with database.connect() as conn:
-            clause = "id=? AND status='running'"; params = [job_id]
+            clause = "id=? AND status='running' AND lease_until>?"; params = [job_id, utcnow()]
             if worker_id is not None:
                 clause += " AND worker_id=?"; params.append(worker_id)
             if lease_token is not None:

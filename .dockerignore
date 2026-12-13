@@ -1,0 +1,33 @@
+# Never bake credentials, Git history, local databases or generated media into images.
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+
+# Python and test artefacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Runtime state and secrets
+data/
+!data/
+!data/**/.gitkeep
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.pem
+*.key
+
+# Local editor and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

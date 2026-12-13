@@ -14,8 +14,7 @@ providers:
     capacity: {}
 
   # Groq GPT-OSS 20B is Apache-2.0 licensed. The API can be free or metered
-  # depending on the account tier, which the engine cannot verify remotely.
-  # Keep it disabled until the owner confirms the account is on Groq Free.
+  # depending on the account tier, so require explicit free-tier confirmation.
   - id: groq-gpt-oss-20b
     kind: llm
     adapter: groq
@@ -42,11 +41,11 @@ providers:
       base_url: https://api.groq.com/openai/v1
       model: openai/gpt-oss-20b
       pool_priority: 20
+      cost_tier: free
       free_tier_confirmation_env: GROQ_FREE_TIER_CONFIRMED
     capacity: {}
 
-  # Fixed free endpoint with an Apache-2.0 model; do not replace this
-  # model ID with an arbitrary free model without reviewing its model terms.
+  # Fixed free endpoint; verify the current provider quota before relying on it.
   - id: openrouter-gemma4-free
     kind: llm
     adapter: openrouter
@@ -59,9 +58,9 @@ providers:
       model: google/gemma-4-26b-a4b-it:free
       pool_priority: 25
       cost_tier: free
+      free_tier_confirmation_env: OPENROUTER_FREE_TIER_CONFIRMED
     capacity: {}
 
-  # OpenRouter currently exposes a free pool. Keep its model configurable.
   - id: openrouter-free
     kind: llm
     adapter: openrouter
@@ -73,6 +72,25 @@ providers:
       base_url: https://openrouter.ai/api/v1
       model: openrouter/free
       pool_priority: 30
+      cost_tier: free
+      free_tier_confirmation_env: OPENROUTER_FREE_TIER_CONFIRMED
+    capacity: {}
+
+  # Optional local CPU inference; enable after installing Ollama and pulling the
+  # Apache-2.0 Qwen2.5 1.5B instruction model.
+  - id: ollama-qwen-1-5b
+    kind: llm
+    adapter: ollama
+    capabilities: [text_generation, research, scripting, fact_check]
+    license_status: commercial_ok
+    enabled: true
+    enabled_env: OLLAMA_ENABLED
+    metadata:
+      api_key_env: OLLAMA_API_KEY
+      base_url: http://127.0.0.1:11434/v1
+      model: qwen2.5:1.5b
+      pool_priority: 45
+      cost_tier: free_local
     capacity: {}
 
   - id: brave-search
@@ -113,8 +131,6 @@ providers:
       cost_tier: paid
     capacity: {}
 
-  # Paid vocal-music fallback. Enable for monetized output only when the
-  # active ElevenLabs subscription grants the required commercial rights.
   - id: eleven-music
     kind: music
     adapter: eleven_music
@@ -132,12 +148,9 @@ providers:
     kind: music
     adapter: ace_step
     capabilities: [music_generation]
-    # Keep disabled and blocked until the deployed model weights and account
-    # terms have been reviewed for monetized commercial use.
     license_status: requires_review
     enabled: false
     metadata:
-      # Override with ACESTEP_BASE_URL on the controller when GPU runs remotely.
       base_url: http://127.0.0.1:8001
       api_key_env: ACESTEP_API_KEY
       model: acestep-v15-turbo
@@ -149,8 +162,6 @@ providers:
       cost_tier: external_compute
     capacity: {}
 
-  # Original local instrumental fallback. Uses only standard-library synthesis
-  # and FFmpeg; no model weights, samples, API key, network call or quota.
   - id: procedural-music
     kind: music
     adapter: procedural_music
@@ -159,12 +170,10 @@ providers:
     enabled: true
     metadata:
       pool_priority: 1000
-      cost_tier: free
+      cost_tier: free_local
       instrumental_only: true
     capacity: {}
 
-  # Optional hosted image generation. Keep blocked from monetized publishing
-  # until the selected model/provider license has been reviewed.
   - id: pollinations-image
     kind: image
     adapter: http_image
@@ -177,9 +186,10 @@ providers:
       path: /v1/images/generations
       model: black-forest-labs/flux.1-schnell
       pool_priority: 30
+      cost_tier: paid
     capacity: {}
 
-  # Deterministic original artwork fallback; no hosted API or generation quota.
+  # Deterministic original artwork; no API or quota.
   - id: procedural-art
     kind: image
     adapter: procedural_image
@@ -188,10 +198,10 @@ providers:
     enabled: true
     metadata:
       pool_priority: 100
+      cost_tier: free_local
     capacity: {}
 
-  # Local, quota-free fallback. Voice is synthetic/formant-based and less natural
-  # than hosted neural TTS; it is used only after higher-priority providers.
+  # Offline synthetic voice; no API or quota.
   - id: espeak-local
     kind: tts
     adapter: espeak
@@ -200,4 +210,5 @@ providers:
     enabled: true
     metadata:
       pool_priority: 100
+      cost_tier: free_local
     capacity: {}

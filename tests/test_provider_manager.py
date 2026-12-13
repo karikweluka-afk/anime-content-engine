@@ -48,6 +48,7 @@ providers:
     enabled: true
     metadata:
       api_key_env: TEST_GROQ_KEY
+      cost_tier: free
       free_tier_confirmation_env: TEST_GROQ_FREE_CONFIRMED
       base_url: https://api.groq.com/openai/v1
       model: openai/gpt-oss-20b

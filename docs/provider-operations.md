@@ -32,3 +32,12 @@ The model license and the inference host's API terms are separate. Apache 2.0 pe
 ## Owner configuration
 
 Set provider keys only in the server-side `.env` file. Never commit them, paste them into chat, or place them in GitHub Actions logs. Keep `ALLOW_PAID_PROVIDERS=0` unless the owner explicitly authorizes a budget. Run `python scripts/provider_probe.py` for a local credential-presence report; avoid `--live` during routine checks because live probes consume quota.
+
+## Conservative usage accounting
+
+The router refunds a reservation only when an adapter raises `ProviderError(consumed=False)`,
+which is an explicit assertion that the provider did not consume the request. An unclassified
+exception (for example, a connection drop after submission) is treated as an ambiguous outcome:
+the reservation stays consumed and the provider is marked degraded. Likewise, a successful
+response with missing or zero usage telemetry consumes the reserved units instead of silently
+refunding them. This deliberately favors quota/spend safety over optimistic capacity estimates.

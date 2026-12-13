@@ -29,11 +29,11 @@ All worker endpoints require `X-API-Key: $ACE_API_KEY`.
 - `POST /workers/artifact`
 - `GET /workers`
 
-Remote jobs receive a lease token. Completion/heartbeat/failure must include the same token and worker ID.
+Remote jobs receive a lease token. Completion/heartbeat/failure must include the same token and worker ID, and expired leases are rejected. The artifact endpoint also requires the active `job_id`, `lease_token`, and matching `content_id`; an authenticated worker cannot upload into an arbitrary content folder. Uploads are bounded by `ACE_MAX_ARTIFACT_BYTES` (default 512 MiB, hard maximum 2 GiB) and are atomically renamed after a complete transfer.
 
 ## Remote worker
 
-The generic client is `app.infrastructure.remote_worker.RemoteWorkerAgent` and the launcher is `scripts/remote_worker.py`.
+The generic client is `app.infrastructure.remote_worker.RemoteWorkerAgent` and the launcher is `scripts/remote_worker.py`. Remote controller URLs must use HTTPS; plain HTTP is accepted only for loopback development addresses.
 
 Set:
 

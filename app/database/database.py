@@ -154,6 +154,11 @@ CREATE TABLE IF NOT EXISTS content_performance (
     watch_minutes REAL NOT NULL DEFAULT 0, subscribers_gained REAL NOT NULL DEFAULT 0, subscribers_lost REAL NOT NULL DEFAULT 0,
     like_rate REAL NOT NULL DEFAULT 0, comment_rate REAL NOT NULL DEFAULT 0, share_rate REAL NOT NULL DEFAULT 0,
     engagement_score REAL NOT NULL DEFAULT 0, confidence REAL NOT NULL DEFAULT 0, days_observed INTEGER NOT NULL DEFAULT 0,
+    impressions REAL NOT NULL DEFAULT 0, impression_ctr REAL NOT NULL DEFAULT 0,
+    avg_view_duration REAL NOT NULL DEFAULT 0, avg_view_percentage REAL NOT NULL DEFAULT 0,
+    retention_10 REAL NOT NULL DEFAULT 0, retention_25 REAL NOT NULL DEFAULT 0,
+    retention_50 REAL NOT NULL DEFAULT 0, retention_75 REAL NOT NULL DEFAULT 0,
+    retention_90 REAL NOT NULL DEFAULT 0, analysis_json TEXT NOT NULL DEFAULT '{}',
     last_day TEXT, updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_content_performance_score ON content_performance(engagement_score DESC);
@@ -161,11 +166,15 @@ CREATE TABLE IF NOT EXISTS strategy_metrics (
     strategy_key TEXT PRIMARY KEY, strategy_type TEXT NOT NULL, label TEXT NOT NULL, sample_count INTEGER NOT NULL DEFAULT 0,
     total_views REAL NOT NULL DEFAULT 0, avg_views REAL NOT NULL DEFAULT 0, avg_engagement REAL NOT NULL DEFAULT 0,
     avg_like_rate REAL NOT NULL DEFAULT 0, avg_comment_rate REAL NOT NULL DEFAULT 0, avg_share_rate REAL NOT NULL DEFAULT 0,
-    confidence REAL NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+    avg_impression_ctr REAL NOT NULL DEFAULT 0, avg_view_percentage REAL NOT NULL DEFAULT 0,
+    avg_retention_10 REAL NOT NULL DEFAULT 0, avg_retention_25 REAL NOT NULL DEFAULT 0,
+    avg_retention_50 REAL NOT NULL DEFAULT 0, avg_retention_75 REAL NOT NULL DEFAULT 0,
+    avg_retention_90 REAL NOT NULL DEFAULT 0, confidence REAL NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS feedback_recommendations (
     id TEXT PRIMARY KEY, strategy_type TEXT NOT NULL, strategy_key TEXT NOT NULL, label TEXT NOT NULL, action TEXT NOT NULL,
-    rationale TEXT NOT NULL, score REAL NOT NULL, sample_count INTEGER NOT NULL, created_at TEXT NOT NULL,
+    rationale TEXT NOT NULL, score REAL NOT NULL, sample_count INTEGER NOT NULL,
+    confidence REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL,
     UNIQUE(strategy_type, strategy_key)
 );
 CREATE TABLE IF NOT EXISTS character_profiles (
@@ -244,6 +253,22 @@ def initialize(path=None):
         _ensure_column(conn, "script_drafts", "hook", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "script_drafts", "outro", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "script_drafts", "qa_issues_json", "TEXT NOT NULL DEFAULT '[]'")
+        for column, definition in {
+            "impressions": "REAL NOT NULL DEFAULT 0", "impression_ctr": "REAL NOT NULL DEFAULT 0",
+            "avg_view_duration": "REAL NOT NULL DEFAULT 0", "avg_view_percentage": "REAL NOT NULL DEFAULT 0",
+            "retention_10": "REAL NOT NULL DEFAULT 0", "retention_25": "REAL NOT NULL DEFAULT 0",
+            "retention_50": "REAL NOT NULL DEFAULT 0", "retention_75": "REAL NOT NULL DEFAULT 0",
+            "retention_90": "REAL NOT NULL DEFAULT 0", "analysis_json": "TEXT NOT NULL DEFAULT '{}'",
+        }.items():
+            _ensure_column(conn, "content_performance", column, definition)
+        _ensure_column(conn, "feedback_recommendations", "confidence", "REAL NOT NULL DEFAULT 0")
+        for column, definition in {
+            "avg_impression_ctr": "REAL NOT NULL DEFAULT 0", "avg_view_percentage": "REAL NOT NULL DEFAULT 0",
+            "avg_retention_10": "REAL NOT NULL DEFAULT 0", "avg_retention_25": "REAL NOT NULL DEFAULT 0",
+            "avg_retention_50": "REAL NOT NULL DEFAULT 0", "avg_retention_75": "REAL NOT NULL DEFAULT 0",
+            "avg_retention_90": "REAL NOT NULL DEFAULT 0",
+        }.items():
+            _ensure_column(conn, "strategy_metrics", column, definition)
         conn.execute("""CREATE TABLE IF NOT EXISTS script_claims (
             id TEXT PRIMARY KEY, script_draft_id TEXT NOT NULL REFERENCES script_drafts(id) ON DELETE CASCADE,
             claim_index INTEGER NOT NULL, claim_text TEXT NOT NULL, source_ids_json TEXT NOT NULL DEFAULT '[]',

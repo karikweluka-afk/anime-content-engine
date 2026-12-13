@@ -18,8 +18,10 @@ async def main():
         or os.path.exists("data/secrets/youtube_token.json")
     )
     if channel_id and oauth_ready:
-        scheduler.register_interval('analytics-daily', 'collect_analytics', {'channel_id': channel_id}, int(os.getenv('ANALYTICS_POLL_SECONDS', '21600')), priority=40)
+        scheduler.register_interval('analytics-daily', 'collect_analytics', {'channel_id': channel_id}, int(os.getenv('ANALYTICS_POLL_SECONDS', '43200')), priority=40)
     scheduler.register_interval('content-planner', 'plan_content', {'limit': 20}, int(os.getenv('PLANNER_POLL_SECONDS', '1800')), priority=85)
+    if os.getenv("ANIMATED_SHORTS_ENABLED", "0") == "1":
+        scheduler.register_interval("animated-comedy-daily", "plan_animated_comedy", {}, int(os.getenv("ANIMATED_SHORTS_POLL_SECONDS", "86400")), priority=65)
     if os.getenv("MUSIC_ENABLED", "0") == "1":
         scheduler.register_interval('music-planner', 'plan_music', {'limit': int(os.getenv('MUSIC_BATCH_LIMIT', '3')), 'force': os.getenv('MUSIC_REPEAT_RELEASES', '0') == '1'}, int(os.getenv('MUSIC_POLL_SECONDS', '86400')), priority=70)
 
@@ -52,12 +54,13 @@ async def main():
                 scheduler.run_due(limit=10)
             except Exception:
                 import logging
-                logging.getLogger(__name__).exception('scheduler tick failed')
+                logging.getLogger(__name__).exception("scheduler tick failed")
             try:
-                await asyncio.wait_for(worker._stop.wait(), timeout=float(os.getenv('SCHEDULER_TICK_SECONDS', '5')))
+                await asyncio.wait_for(worker._stop.wait(), timeout=float(os.getenv("SCHEDULER_TICK_SECONDS", "5")))
             except asyncio.TimeoutError:
                 pass
 
+    await worker.notify_configuration_changes()
     task = asyncio.create_task(tick())
     try:
         await worker.run_forever()
@@ -70,5 +73,5 @@ async def main():
             pass
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     asyncio.run(main())
