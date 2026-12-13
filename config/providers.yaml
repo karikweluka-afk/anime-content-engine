@@ -132,11 +132,19 @@ providers:
     kind: music
     adapter: ace_step
     capabilities: [music_generation]
+    # Keep disabled and blocked until the deployed model weights and account
+    # terms have been reviewed for monetized commercial use.
     license_status: requires_review
     enabled: false
     metadata:
+      # Override with ACESTEP_BASE_URL on the controller when GPU runs remotely.
       base_url: http://127.0.0.1:8001
       api_key_env: ACESTEP_API_KEY
+      model: acestep-v15-turbo
+      thinking: false
+      use_format: false
+      vocal_language: en
+      request_timeout_seconds: 120
       pool_priority: 10
       cost_tier: external_compute
     capacity: {}

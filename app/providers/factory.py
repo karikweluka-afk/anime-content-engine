@@ -31,7 +31,16 @@ def build_adapter(provider):
     if adapter == "espeak":
         return EspeakTTSAdapter(pid)
     if adapter == "ace_step":
-        return ACEStepAdapter(pid, os.getenv("ACESTEP_BASE_URL") or meta.get("base_url"), meta.get("api_key_env", "ACESTEP_API_KEY"))
+        return ACEStepAdapter(
+            pid,
+            os.getenv("ACESTEP_BASE_URL") or meta.get("base_url"),
+            meta.get("api_key_env", "ACESTEP_API_KEY"),
+            timeout=int(meta.get("request_timeout_seconds", 120)),
+            model=meta.get("model", "acestep-v15-turbo"),
+            thinking=meta.get("thinking", False),
+            use_format=meta.get("use_format", False),
+            vocal_language=meta.get("vocal_language", "en"),
+        )
     if adapter == "eleven_music":
         return ElevenMusicAdapter(pid, meta.get("api_key_env", "ELEVENLABS_API_KEY"), meta.get("model", "music_v2_5"))
     if adapter == "http_music":
