@@ -5,7 +5,7 @@ on:
   push:
     branches: ["main", "fix/project-foundation"]
   pull_request:
-    branches: ["main"]
+    branches: ["main", "feature/ace-step-production-integration"]
 
 permissions:
   contents: read
