@@ -12,6 +12,7 @@ def test_email_notifier_is_disabled_without_recipient(monkeypatch):
     monkeypatch.setenv("EMAIL_TO", "owner@example.test")
     notifier = EmailNotifier.from_env()
     assert notifier.configured is False
+    assert "monetization_milestone_changed" in notifier.events
     assert notifier.send("service_started", "Worker started", "details") is False
 
 
