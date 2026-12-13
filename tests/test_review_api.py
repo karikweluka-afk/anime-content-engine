@@ -105,7 +105,8 @@ def test_approval_records_rights_review_and_queues_publication(client):
     asset_metadata = json.loads(asset["metadata_json"])
     assert metadata["human_review_required"] is False
     assert metadata["copyright_status"] == "original"
-    assert asset_metadata["rights_cleared"] is True
+    assert asset_metadata["content_rights"]["review-1"]["rights_cleared"] is True
+    assert asset_metadata["content_rights"]["review-1"]["license_status"] == "commercial_ok"
     assert job["type"] == "publish_youtube"
     assert job["status"] == "pending"
 
@@ -151,7 +152,8 @@ def test_compilation_cannot_be_approved_before_source_tracks(client, tmp_path):
         for source_id in ("song-a", "song-b"):
             conn.execute(
                 "UPDATE content_items SET metadata_json=? WHERE id=?",
-                (json.dumps({"human_review_required": False, "copyright_status": "original",
+                (json.dumps({"human_review_required": False, "human_review": {"decision": "approved"},
+                             "copyright_status": "original",
                              "copyright_scan_status": "not_needed_original",
                              "third_party_content": False, "third_party_rights_cleared": True,
                              "policy_status": "pass"}), source_id),
@@ -211,6 +213,7 @@ def test_ambiguous_publication_can_be_retried_only_after_approval(client, tmp_pa
         metadata = json.loads(item["metadata_json"])
         metadata.update({
             "human_review_required": False,
+            "human_review": {"decision": "approved"},
             "copyright_status": "original",
             "copyright_scan_status": "not_needed_original",
             "third_party_content": False,

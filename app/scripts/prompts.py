@@ -37,7 +37,8 @@ CONTENT MODE
 - Spoiler level: {brief.spoiler_level}
 
 EDITORIAL RULES
-- Start immediately with the strongest supported hook.
+- Start immediately with the strongest supported hook; the first narration sentence should be 16 words or fewer and establish a specific stake, surprise, or unresolved question.
+- Do not open with a greeting, channel introduction, date, or generic "today we're covering" phrase.
 - For a focused angle, prioritize that development rather than recapping the entire release.
 - For a recap, cover the release chronologically and finish with why it matters.
 - Every narration sentence MUST appear exactly once as a complete sentence in claims.text; do not leave any spoken sentence unmapped.

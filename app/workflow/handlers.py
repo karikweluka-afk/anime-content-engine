@@ -10,7 +10,7 @@ from app.content.intelligence import ContentIntelligence
 from app.research.researcher import ResearchEngine
 from app.scripts.generator import ScriptEngine
 from app.production.engine import ProductionEngine
-from app.youtube.metadata import VideoMetadata
+from app.youtube.metadata import VideoMetadata, build_video_metadata
 from app.youtube.publisher import PublicationStore
 from app.analytics.youtube import YouTubeAnalyticsClient
 from app.analytics.store import AnalyticsStore
@@ -73,6 +73,8 @@ class Workflow:
         worker.register("research_release", self.research_release)
         worker.register("generate_script", self.generate_script)
         worker.register("produce_short", self.produce_short)
+        worker.register("plan_animated_comedy", self.plan_animated_comedy)
+        worker.register("produce_animated_comedy", self.produce_animated_comedy)
         worker.register("publish_youtube", self.publish_youtube)
         worker.register("poll_releases", self.poll_releases)
         worker.register("collect_analytics", self.collect_analytics)
@@ -206,7 +208,37 @@ class Workflow:
             meta["script_evidence_complete"] = bool(result.get("evidence_complete"))
             meta["script_angle"] = result.get("angle", "recap")
             meta["script_revision"] = result.get("revision")
-            conn.execute("UPDATE content_items SET status='scripted',metadata_json=?,updated_at=datetime('now') WHERE id=?", (json.dumps(meta, sort_keys=True), content_id))
+            meta["script_hook"] = result.get("hook", "")
+            meta["script_outro"] = result.get("outro", "")
+            meta["script_feedback_guidance"] = result.get("feedback_guidance", [])
+            from app.youtube.metadata import build_video_metadata
+            medium = meta.get("medium") or ("manga" if item["type"] == "chapter_summary" else "anime")
+            youtube_meta = build_video_metadata(
+                title=result.get("title") or item["title"], fallback_title=item["title"],
+                hook=result.get("hook", ""), summary=result.get("outro", ""),
+                series=meta.get("series_title", ""), medium=medium,
+                angle=result.get("angle", "recap"), tags=meta.get("tags", []),
+                privacy=meta.get("privacy_status", "private"), is_short=True,
+            )
+            meta["script_title_original"] = result.get("title") or item["title"]
+            meta["youtube_title"] = youtube_meta.title
+            meta["description"] = youtube_meta.description
+            meta["tags"] = youtube_meta.tags
+            hook_text = str(result.get("hook", "")).strip().lower()
+            title_text = youtube_meta.title.strip().lower()
+            meta["script_hook_type"] = (
+                "question" if "?" in hook_text else
+                "contrast" if any(word in hook_text for word in ("but", "yet", "instead", "however")) else
+                "curiosity" if any(word in hook_text for word in ("secret", "until", "impossible", "never")) else
+                "direct_statement"
+            )
+            meta["script_title_pattern"] = (
+                "question" if title_text.endswith("?") or title_text.startswith(("why ", "how ", "what ", "who ")) else
+                "numbered" if re.match(r"^\\d+", title_text) else
+                "colon_setup" if ":" in title_text else
+                "statement"
+            )
+            conn.execute("UPDATE content_items SET title=?,status='scripted',metadata_json=?,updated_at=datetime('now') WHERE id=?", (youtube_meta.title, json.dumps(meta, sort_keys=True), content_id))
         from app.queue.queue import JobQueue
         draft_id = result["draft_id"]
         JobQueue().enqueue(
@@ -235,6 +267,31 @@ class Workflow:
         return result
 
 
+    async def plan_animated_comedy(self, job):
+        """Queue at most one episode per UTC day; free providers do not require earnings."""
+        if os.getenv("ANIMATED_SHORTS_ENABLED", "0") != "1":
+            return {"status": "disabled"}
+        from app.animation.comedy_series import AnimationBudget, monetization_milestone_status
+        milestones = monetization_milestone_status()
+        if not milestones["enabled"]:
+            return {"status": "blocked_monetization_milestones", "milestones": milestones}
+        snapshot = AnimationBudget().snapshot()
+        from app.queue.queue import JobQueue
+        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        job_id = JobQueue().enqueue(
+            "produce_animated_comedy", {}, priority=75,
+            idempotency_key=f"animated-comedy:{day}", compute_class="heavy",
+        )
+        return {"status": "queued", "job_id": job_id, "budget": snapshot}
+
+    async def produce_animated_comedy(self, job):
+        if os.getenv("ANIMATED_SHORTS_ENABLED", "0") != "1":
+            return {"status": "disabled"}
+        from app.animation.comedy_series import require_animated_production_milestones
+        require_animated_production_milestones()
+        from scripts.animated_shorts import generate_one
+        return await generate_one(self.router)
+
     async def poll_releases(self, job):
         if self.monitor is None:
             raise RuntimeError("Release monitor is not configured")
@@ -252,8 +309,69 @@ class Workflow:
         channel_id = job.get("payload", {}).get("channel_id") or os.getenv("YOUTUBE_CHANNEL_ID")
         if not channel_id:
             raise RuntimeError("YOUTUBE_CHANNEL_ID is required for analytics collection")
-        rows = await self.analytics_client.query_video_daily(channel_id)
-        result = {"rows": self.analytics_store.upsert_rows(channel_id, rows), "channel_id": channel_id}
+        reporting_result, reporting_error = {}, None
+        daily_count = reach_count = 0
+        if os.getenv("YOUTUBE_REPORTING_ENABLED", "1") == "1":
+            try:
+                from app.analytics.reporting import YouTubeReportingClient
+                reporting_result = await YouTubeReportingClient().sync_channel_reports(channel_id, self.analytics_store)
+                daily_count = int(reporting_result.get("daily_rows", 0))
+                reach_count = int(reporting_result.get("reach_rows", 0))
+            except Exception as exc:
+                reporting_error = str(exc)[:800]
+        # Reporting API bulk reports are delayed by up to roughly 48 hours.
+        # Fall back to Analytics API only until daily data has started arriving.
+        top_videos = self.analytics_store.top_videos(channel_id, days=28, limit=50)
+        fallback_error = None
+        if not top_videos:
+            try:
+                rows = await self.analytics_client.query_video_daily(channel_id)
+                daily_count += self.analytics_store.upsert_rows(channel_id, rows)
+                top_videos = self.analytics_store.top_videos(channel_id, days=28, limit=50)
+            except Exception as exc:
+                fallback_error = str(exc)[:800]
+        detail_limit = max(0, min(20, int(os.getenv("ANALYTICS_DETAIL_VIDEO_LIMIT", "10"))))
+        detail_candidates = self.analytics_store.videos_due_for_detail(channel_id, limit=detail_limit)
+        retention_count = discovery_count = segment_count = checked = 0
+        detail_errors = []
+        for video in detail_candidates:
+            video_id = str(video["video_id"])
+            if not self.analytics_store.retention_due(channel_id, video_id):
+                continue
+            checked += 1
+            reports = [
+                ("retention", self.analytics_client.query_video_retention, (channel_id, video_id)),
+                ("discovery", self.analytics_client.query_video_discovery, (channel_id, video_id)),
+                ("subscribedStatus", self.analytics_client.query_video_audience, (channel_id, video_id)),
+                ("country", self.analytics_client.query_video_geography, (channel_id, video_id)),
+                ("deviceType", self.analytics_client.query_video_device, (channel_id, video_id)),
+            ]
+            video_errors = []
+            for report_type, query, args in reports:
+                try:
+                    report_rows = await query(*args)
+                    if report_type == "retention":
+                        retention_count += self.analytics_store.upsert_retention_rows(channel_id, video_id, report_rows)
+                    elif report_type == "discovery":
+                        discovery_count += self.analytics_store.upsert_discovery_rows(channel_id, video_id, report_rows)
+                    else:
+                        segment_count += self.analytics_store.upsert_segments(channel_id, video_id, report_type, report_rows)
+                except Exception as exc:
+                    video_errors.append({"report": report_type, "error": str(exc)[:400]})
+            if video_errors:
+                self.analytics_store.record_retention_run(channel_id, video_id, "error", json.dumps(video_errors))
+                detail_errors.append({"video_id": video_id, "errors": video_errors})
+            else:
+                self.analytics_store.record_retention_run(channel_id, video_id, "success")
+        result = {
+            "rows": daily_count, "reach_rows": reach_count, "channel_id": channel_id,
+            "reporting_api": reporting_result, "reporting_error": reporting_error,
+            "analytics_api_fallback_error": fallback_error,
+            "retention_rows": retention_count, "discovery_rows": discovery_count,
+            "audience_segment_rows": segment_count, "detail_videos_checked": checked,
+            "detail_video_candidates": len(detail_candidates),
+            "detail_errors": detail_errors,
+        }
         from app.queue.queue import JobQueue
         JobQueue().enqueue("analyze_performance", {"channel_id": channel_id}, priority=40, idempotency_key=f"analyze:{channel_id}:{datetime.utcnow().strftime('%Y-%m-%d')}", compute_class="light")
         return result
@@ -321,7 +439,22 @@ class Workflow:
         with connect() as conn:
             conn.execute("UPDATE content_items SET metadata_json=?,updated_at=datetime('now') WHERE id=?",(json.dumps({**meta,"lyrics":lyrics},sort_keys=True),cid))
         result=await self.music.create_song(profile,lyrics=lyrics,title=item["title"],duration=duration,content_id=cid)
-        image=await self.music.engine.create_thumbnail(cid,prompt=f"Create distinct original symbolic album artwork exploring themes associated with {profile.character} from {profile.anime}; aesthetic: {profile.aesthetic}. Do not depict the named character, copy any costume, face, logo, emblem, recognizable scene, or existing artwork. Use an original visual metaphor and no text.")
+        thumbnail_prompt = (
+            f"Create distinct original symbolic album artwork exploring themes associated with {profile.character} from {profile.anime}; "
+            f"aesthetic: {profile.aesthetic}. Do not depict the named character, copy any costume, face, logo, emblem, recognizable scene, "
+            "or existing artwork. Use an original visual metaphor and no text."
+        )
+        packaging_guidance = result.get("feedback_guidance", [])
+        if packaging_guidance:
+            thumbnail_prompt += (
+                "\n\nMeasured packaging guidance: "
+                + " ".join(packaging_guidance)
+                + " Keep one unmistakable focal subject and strong foreground/background separation."
+            )
+        image = await self.music.engine.create_thumbnail(
+            cid, prompt=thumbnail_prompt, title=item["title"],
+            subtitle=getattr(profile, "character", "Original dark anime music"),
+        )
         video=self.music.engine.render_visualizer(cid,result["audio_path"],image_path=image["path"])
         qa=self.music.engine.validate(video["video_path"],min_seconds=max(30,int(os.getenv("MUSIC_MIN_SECONDS","60"))))
         if not qa["ok"]:
@@ -777,14 +910,30 @@ class Workflow:
         with connect() as conn:
             item = conn.execute("SELECT * FROM content_items WHERE id=?", (content_id,)).fetchone()
         meta = json.loads(item["metadata_json"] or "{}") if item else {}
-        metadata = VideoMetadata(
-            title=item["title"] if item else content_id,
-            description=meta.get("description", ""),
-            tags=meta.get("tags", []),
+        if not item:
+            raise KeyError(content_id)
+        episode_meta = meta.get("episode") if isinstance(meta.get("episode"), dict) else {}
+        thumbnail_meta = meta.get("thumbnail") if isinstance(meta.get("thumbnail"), dict) else {}
+        item_type = str(item["type"])
+        medium = meta.get("medium") or (
+            "music" if item_type == "music_longform" else
+            "manga" if item_type == "chapter_summary" else "anime"
+        )
+        metadata = build_video_metadata(
+            title=meta.get("youtube_title") or item["title"],
+            fallback_title=item["title"],
+            hook=meta.get("script_hook") or episode_meta.get("hook") or meta.get("hook", ""),
+            summary=meta.get("description") or episode_meta.get("logline") or meta.get("script_outro") or "",
+            series=meta.get("series_title") or meta.get("series") or meta.get("anime") or "",
+            medium=medium,
+            angle=meta.get("script_angle") or meta.get("content_angle") or episode_meta.get("theme") or "",
+            tags=meta.get("tags") or [],
             privacy=meta.get("privacy_status", meta.get("privacy", "private")),
             category_id=str(meta.get("category_id", "24")),
             made_for_kids=(meta.get("audience_classification") == "made_for_kids"),
             contains_synthetic_media=bool(meta.get("ai_disclosure_required") and meta.get("ai_disclosed")),
+            is_short=("short" in item_type or "summary" in item_type or "big_moment" in item_type),
+            thumbnail_path=thumbnail_meta.get("youtube_thumbnail_path") or meta.get("thumbnail_path"),
         )
         gate = self.publish_gate.check(content_id, job["payload"]["video_path"])
         if not gate["ok"]:

@@ -81,11 +81,33 @@ async def generate_script(job, router: ResourceRouter):
     brief = brief_from_item(item, facts)
     meta = json.loads(item.get("metadata_json") or "{}")
     intel = meta.get("content_intelligence") or {}
-    if intel.get("primary_angle"):
+    # Each focused Short keeps its own selected angle; the release-level
+    # primary angle is only a fallback for legacy items without one.
+    selected_angle = meta.get("content_angle")
+    if selected_angle and selected_angle != "recap":
+        brief.angle = str(selected_angle)
+    elif not selected_angle and intel.get("primary_angle"):
         brief.angle = intel["primary_angle"]
-    if intel.get("spoiler_level") is not None:
+    # The planner stores a per-angle spoiler level on the content item.
+    # Do not overwrite it with the release's highest spoiler classification.
+    if item.get("spoiler_level") is not None:
+        brief.spoiler_level = int(item["spoiler_level"])
+    elif intel.get("spoiler_level") is not None:
         brief.spoiler_level = int(intel["spoiler_level"])
     prompt = build_script_prompt(brief, package)
+    from app.analytics.feedback import FeedbackEngine
+    feedback_guidance = FeedbackEngine(
+        min_samples=int(__import__("os").getenv("FEEDBACK_MIN_SAMPLES", "3"))
+    ).guidance_for(
+        content_type=item.get("type"), medium=meta.get("medium"),
+        series=meta.get("series_title"),
+    )
+    if feedback_guidance:
+        prompt += (
+            "\n\nCHANNEL PERFORMANCE LEARNING (use as editorial guidance, not as facts):\n"
+            + "\n".join(f"- {directive}" for directive in feedback_guidance)
+            + "\nKeep claims evidence-grounded. Do not add filler or repeat a formula mechanically."
+        )
     provider_id, result = await router.execute(
         "text_generation",
         {"prompt": prompt, "temperature": 0.35, "max_tokens": 1200, "job_id": f"script:{content_id}", "content_id": content_id},
@@ -142,4 +164,5 @@ async def generate_script(job, router: ResourceRouter):
         "qa_score": qa.score,
         "qa_issues": qa.issues,
         "evidence_complete": evidence_complete,
+        "feedback_guidance": feedback_guidance,
     }

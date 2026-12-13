@@ -104,15 +104,32 @@ class YouTubeSafetyGate:
                     ameta = json.loads(asset["metadata_json"] or "{}")
                 except json.JSONDecodeError:
                     continue
-                if ameta.get("content_id") == content_id:
+                linked_ids = set(ameta.get("content_ids") or [])
+                if ameta.get("content_id"):
+                    linked_ids.add(str(ameta["content_id"]))
+                if str(content_id) in linked_ids:
                     linked.append(asset)
-                    if asset["license_status"] != "commercial_ok":
+                    rights_by_content = ameta.get("content_rights")
+                    use_rights = rights_by_content.get(str(content_id)) if isinstance(rights_by_content, dict) else None
+                    if isinstance(use_rights, dict):
+                        effective_license = use_rights.get("license_status", asset["license_status"])
+                        rights_cleared = use_rights.get("rights_cleared") is True
+                        third_party = bool(use_rights.get("third_party_content", False))
+                        third_party_cleared = use_rights.get("third_party_rights_cleared") is True
+                    else:
+                        # Legacy assets without per-content rights retain their
+                        # original asset-level evidence; never infer clearance.
+                        effective_license = asset["license_status"]
+                        rights_cleared = ameta.get("rights_cleared") is True
+                        third_party = bool(ameta.get("third_party_content", False))
+                        third_party_cleared = ameta.get("third_party_rights_cleared") is True
+                    if effective_license != "commercial_ok":
                         errors.append(f"asset is not commercially cleared: {asset['uri']}")
                         flags.append("asset_license")
-                    if not ameta.get("rights_cleared", False):
+                    if not rights_cleared:
                         errors.append(f"asset provenance/rights evidence missing: {asset['uri']}")
                         flags.append("asset_rights_unverified")
-                    if ameta.get("third_party_content", False) and not ameta.get("third_party_rights_cleared", False):
+                    if third_party and not third_party_cleared:
                         errors.append(f"third-party asset lacks rights clearance: {asset['uri']}")
                         flags.append("asset_third_party_unlicensed")
 

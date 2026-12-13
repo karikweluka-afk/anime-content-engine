@@ -4,7 +4,9 @@ Workers do not share the controller's SQLite file. They lease jobs through this
 API and acknowledge them with the lease token, preventing stale/foreign workers
 from completing somebody else's job.
 """
+import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from pydantic import BaseModel, Field
@@ -66,7 +68,29 @@ async def worker_heartbeat(request: NodeRegistration, _auth=Depends(require_api_
 
 @router.post("/claim")
 async def claim(request: ClaimRequest, _auth=Depends(require_api_key)):
-    job = queue.claim(request.lease_seconds, worker_id=request.node_id, compute_classes=tuple(request.compute_classes))
+    with connect() as conn:
+        node = conn.execute(
+            "SELECT classes_json,healthy FROM compute_nodes WHERE node_id=?",
+            (request.node_id,),
+        ).fetchone()
+    if not node or not node["healthy"]:
+        raise HTTPException(status_code=403, detail="Worker node is not registered or healthy")
+
+    allowed_classes = {"light", "heavy", "music", "gpu"}
+    requested_classes = set(request.compute_classes)
+    if not requested_classes or not requested_classes.issubset(allowed_classes):
+        raise HTTPException(status_code=400, detail="Invalid compute class request")
+    try:
+        registered_classes = set(json.loads(node["classes_json"] or "[]"))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=403, detail="Worker registration has invalid compute classes")
+    if not requested_classes.issubset(registered_classes):
+        raise HTTPException(status_code=403, detail="Worker cannot claim unregistered compute classes")
+
+    job = queue.claim(
+        request.lease_seconds, worker_id=request.node_id,
+        compute_classes=tuple(sorted(requested_classes)),
+    )
     if not job:
         return {"job": None}
     # Never expose internal DB fields unnecessarily, but include the lease token
@@ -87,7 +111,8 @@ async def complete(request: JobAck, _auth=Depends(require_api_key)):
     job = queue.get(request.job_id)
     if not job or job.get("status") != "running" or job.get("worker_id") != request.node_id or job.get("lease_token") != request.lease_token:
         raise HTTPException(status_code=409, detail="Job lease is no longer valid")
-    queue.complete(request.job_id, worker_id=request.node_id, lease_token=request.lease_token)
+    if not queue.complete(request.job_id, worker_id=request.node_id, lease_token=request.lease_token):
+        raise HTTPException(status_code=409, detail="Job lease changed before completion was committed")
     return {"ok": True}
 
 
@@ -96,7 +121,8 @@ async def fail(request: JobFailure, _auth=Depends(require_api_key)):
     job = queue.get(request.job_id)
     if not job or job.get("status") != "running" or job.get("worker_id") != request.node_id or job.get("lease_token") != request.lease_token:
         raise HTTPException(status_code=409, detail="Job lease is no longer valid")
-    queue.fail(request.job_id, request.error, retry=request.retry, worker_id=request.node_id, lease_token=request.lease_token)
+    if not queue.fail(request.job_id, request.error, retry=request.retry, worker_id=request.node_id, lease_token=request.lease_token):
+        raise HTTPException(status_code=409, detail="Job lease changed before failure was committed")
     return {"ok": True}
 
 
@@ -115,24 +141,66 @@ async def list_workers(_auth=Depends(require_api_key)):
 
 
 @router.post("/artifact")
-async def upload_artifact(node_id: str = Form(...), content_id: str = Form(...), file: UploadFile = File(...), _auth=Depends(require_api_key)):
-    """Upload a completed worker artifact to the controller's artifact inbox.
-
-    This is deliberately an explicit transfer step. Production deployments can
-    swap the local inbox for object storage without changing the worker lease API.
-    """
+async def upload_artifact(
+    node_id: str = Form(...), content_id: str = Form(...),
+    job_id: str = Form(...), lease_token: str = Form(...),
+    file: UploadFile = File(...), _auth=Depends(require_api_key),
+):
+    """Upload an artifact only under the active job lease that authorized it."""
     if not node_id or not content_id or "/" in content_id or "\\" in content_id or ".." in content_id:
         raise HTTPException(status_code=400, detail="Invalid artifact identifiers")
+    with connect() as conn:
+        registered = conn.execute(
+            "SELECT 1 FROM compute_nodes WHERE node_id=? AND healthy=1", (node_id,)
+        ).fetchone()
+        job = conn.execute(
+            """SELECT status,worker_id,lease_token,lease_until,payload_json FROM jobs
+               WHERE id=? AND lease_until>?""",
+            (job_id, datetime.now(timezone.utc).isoformat()),
+        ).fetchone()
+    if not registered:
+        raise HTTPException(status_code=403, detail="Worker node is not registered or healthy")
+    if (
+        not job or job["status"] != "running" or job["worker_id"] != node_id
+        or job["lease_token"] != lease_token
+    ):
+        raise HTTPException(status_code=409, detail="Artifact upload requires the active job lease")
+    try:
+        job_payload = json.loads(job["payload_json"] or "{}")
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=409, detail="Job payload is invalid")
+    if str(job_payload.get("content_id") or "") != content_id:
+        raise HTTPException(status_code=403, detail="Artifact content does not match the leased job")
+
     safe_name = Path(file.filename or "artifact.bin").name
     if safe_name in {"", ".", ".."}:
         raise HTTPException(status_code=400, detail="Invalid filename")
-    root = Path(os.getenv("ACE_ARTIFACT_INBOX", "data/worker_artifacts")) / content_id
+    try:
+        max_bytes = int(os.getenv("ACE_MAX_ARTIFACT_BYTES", str(512 * 1024 * 1024)))
+    except (TypeError, ValueError):
+        max_bytes = 512 * 1024 * 1024
+    max_bytes = max(1, min(max_bytes, 2 * 1024 * 1024 * 1024))
+
+    inbox = Path(os.getenv("ACE_ARTIFACT_INBOX", "data/worker_artifacts")).resolve()
+    root = (inbox / content_id).resolve()
+    if inbox not in root.parents:
+        raise HTTPException(status_code=400, detail="Artifact path escapes the configured inbox")
     root.mkdir(parents=True, exist_ok=True)
     destination = root / safe_name
-    with destination.open("wb") as out:
-        while True:
-            chunk = await file.read(1024 * 1024)
-            if not chunk:
-                break
-            out.write(chunk)
-    return {"ok": True, "path": str(destination), "size": destination.stat().st_size}
+    temporary = root / f".{safe_name}.{__import__('uuid').uuid4().hex}.part"
+    total = 0
+    try:
+        with temporary.open("xb") as out:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise HTTPException(status_code=413, detail=f"Artifact exceeds the {max_bytes}-byte upload limit")
+                out.write(chunk)
+        os.replace(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+        await file.close()
+    return {"ok": True, "path": str(destination), "size": total}

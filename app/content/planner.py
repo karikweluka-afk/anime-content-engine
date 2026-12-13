@@ -16,6 +16,7 @@ class StrategySignal:
     score: float
     action: str
     sample_count: int
+    confidence: float = 0.0
 
 
 class FeedbackPolicy:
@@ -48,9 +49,9 @@ class FeedbackPolicy:
     def _signals(self):
         with connect() as conn:
             rows = conn.execute(
-                "SELECT strategy_type,strategy_key,label,action,score,sample_count FROM feedback_recommendations"
+                "SELECT strategy_type,strategy_key,label,action,score,sample_count,confidence FROM feedback_recommendations"
             ).fetchall()
-        return {r["strategy_key"]: StrategySignal(r["strategy_key"], r["label"], float(r["score"]), r["action"], int(r["sample_count"])) for r in rows}
+        return {r["strategy_key"]: StrategySignal(r["strategy_key"], r["label"], float(r["score"]), r["action"], int(r["sample_count"]), float(r["confidence"] or 0)) for r in rows}
 
     def score_event(self, event: dict) -> dict:
         meta = json.loads(event.get("metadata_json") or "{}")
@@ -67,7 +68,7 @@ class FeedbackPolicy:
         used = []
         for key, weight in keys:
             signal = signals.get(key)
-            if not signal or signal.sample_count <= 0:
+            if not signal or signal.sample_count <= 0 or signal.confidence < self.min_confidence:
                 continue
             # Recommendation score already includes confidence from FeedbackEngine.
             if signal.action == "increase_exposure":
@@ -125,22 +126,39 @@ class ContentPlanner:
             medium = meta.get("medium")
             intelligence = event["intelligence"]
             self.intelligence.persist(intelligence)
-            angle = intelligence["primary_angle"]
-            # Always preserve the complete chapter/episode recap. When the
-            # evidence supports a focused angle, create a second independent
-            # Short for that moment (fight, character, revelation, etc.).
+            primary_angle = intelligence["primary_angle"]
+            # Preserve the complete recap, then create up to two separate
+            # focused Shorts only when source evidence strongly supports them.
             recap_type = "episode_summary" if medium == "anime" else "chapter_summary"
-            item_types = [recap_type]
-            if angle in {"revelation", "fight", "power_up", "death", "character", "lore"}:
-                item_types.append("big_moment")
-            for item_type in item_types:
+            angle_candidates = [
+                item for item in intelligence.get("angles", [])
+                if item.get("kind") in {"revelation", "fight", "power_up", "death", "character", "lore"}
+                and float(item.get("score", 0)) >= 0.60
+            ]
+            if primary_angle in {"revelation", "fight", "power_up", "death", "character", "lore"} and not any(
+                item.get("kind") == primary_angle for item in angle_candidates
+            ):
+                angle_candidates.append({"kind": primary_angle, "score": 0.0})
+            angle_candidates.sort(key=lambda item: (-float(item.get("score", 0)), item.get("kind", "")))
+            angle_candidates = angle_candidates[:2 if intelligence.get("confidence", 0) >= 0.5 else 1]
+            item_specs = [(recap_type, "recap")] + [
+                ("big_moment", item["kind"]) for item in angle_candidates
+            ]
+            for item_type, content_angle in item_specs:
                 with connect() as conn:
                     conn.execute("BEGIN IMMEDIATE")
-                    exists = conn.execute(
-                        "select 1 from content_items where source_event_id=? and type=?",
+                    existing = conn.execute(
+                        "SELECT metadata_json FROM content_items WHERE source_event_id=? AND type=?",
                         (event["id"], item_type),
-                    ).fetchone()
-                    if exists:
+                    ).fetchall()
+                    if item_type == "big_moment":
+                        already_exists = any(
+                            json.loads(row["metadata_json"] or "{}").get("content_angle") == content_angle
+                            for row in existing
+                        )
+                    else:
+                        already_exists = bool(existing)
+                    if already_exists:
                         conn.execute("COMMIT")
                         continue
                     item_id = str(uuid.uuid4())
@@ -149,9 +167,13 @@ class ContentPlanner:
                     item_meta["feedback_priority"] = event["priority"]
                     item_meta["exploration"] = bool(event["feedback"]["exploration"])
                     item_meta["content_intelligence"] = intelligence
-                    item_meta["content_angle"] = angle if item_type == "big_moment" else "recap"
+                    item_meta["content_angle"] = content_angle
                     item_meta["content_format"] = item_type
                     title = event["title"]
+                    spoiler_level = intelligence["spoiler_level"] if item_type != "big_moment" else (
+                        3 if content_angle in {"revelation", "death", "power_up"}
+                        else 2 if content_angle in {"fight", "character", "lore"} else 1
+                    )
                     if item_type == "big_moment":
                         prefixes = {
                             "fight": "Fight Breakdown",
@@ -161,12 +183,12 @@ class ContentPlanner:
                             "death": "Major Story Moment",
                             "lore": "Lore Explained",
                         }
-                        title = f"{prefixes.get(angle, 'Anime Moment')}: {title}"
+                        title = f"{prefixes.get(content_angle, 'Anime Moment')}: {title}"
                     conn.execute(
                         """insert into content_items
                         (id,type,title,status,priority,source_event_id,spoiler_level,metadata_json,created_at,updated_at)
                         values (?,?,?,?,?,?,?,?,datetime('now'),datetime('now'))""",
-                        (item_id, item_type, title, "planned", event["priority"], event["id"], int(intelligence["spoiler_level"]), json.dumps(item_meta, sort_keys=True)),
+                        (item_id, item_type, title, "planned", event["priority"], event["id"], int(spoiler_level), json.dumps(item_meta, sort_keys=True)),
                     )
                     created.append(item_id)
                     conn.execute("COMMIT")

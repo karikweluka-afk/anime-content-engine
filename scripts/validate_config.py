@@ -15,11 +15,13 @@ PROVIDER_KINDS = {"llm", "search", "tts", "music", "image"}
 PROVIDER_ADAPTERS = {
     "gemini", "groq", "openrouter", "brave_search", "elevenlabs", "playht",
     "espeak", "ace_step", "eleven_music", "http_music", "procedural_music", "http_image",
-    "procedural_image",
+    "procedural_image", "ollama",
 }
 RELEASE_ADAPTERS = {"official_page", "rss", "viz_catalog", "manga_plus", "anilist"}
 LICENSE_STATES = {"commercial_ok", "requires_review", "unknown", "noncommercial_only"}
-COST_TIERS = {"free", "paid", "external_compute"}
+COST_TIERS = {"free", "free_local", "paid", "external_compute"}
+LOCAL_FREE_ADAPTERS = {"espeak", "procedural_music", "procedural_image", "ollama"}
+REMOTE_FREE_ADAPTERS = {"groq", "openrouter"}
 
 
 def _load_yaml(path: Path) -> dict:
@@ -81,12 +83,22 @@ def validate(providers_path: Path, releases_path: Path, env_example_path: Path) 
         if not isinstance(metadata, dict):
             errors.append(f"{where}.metadata must be a mapping")
             metadata = {}
-        if metadata.get("cost_tier", "free") not in COST_TIERS:
-            errors.append(f"{where}.metadata.cost_tier is invalid")
+        cost_tier = metadata.get("cost_tier")
+        if cost_tier not in COST_TIERS:
+            errors.append(f"{where}.metadata.cost_tier must be explicit and valid")
+        if cost_tier == "free" and not metadata.get("free_tier_confirmation_env"):
+            errors.append(f"{where}.metadata.free_tier_confirmation_env is required for remote free providers")
+        if cost_tier == "free" and item.get("adapter") not in REMOTE_FREE_ADAPTERS:
+            errors.append(f"{where}.adapter is not approved for remote free-tier use")
+        if cost_tier == "free_local" and item.get("adapter") not in LOCAL_FREE_ADAPTERS:
+            errors.append(f"{where}.adapter is not approved for local free-tier use")
         for key in ("api_key_env", "user_id_env", "free_tier_confirmation_env"):
             env_name = metadata.get(key)
             if env_name and env_name not in env_keys:
                 errors.append(f"{where}.metadata.{key}={env_name!r} is absent from .env.example")
+        enabled_env = item.get("enabled_env")
+        if enabled_env and enabled_env not in env_keys:
+            errors.append(f"{where}.enabled_env={enabled_env!r} is absent from .env.example")
         if item.get("enabled", True) not in (True, False):
             errors.append(f"{where}.enabled must be boolean")
 

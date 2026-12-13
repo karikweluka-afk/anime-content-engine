@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import os
 import socket
+from urllib.parse import urlparse
 from typing import Awaitable, Callable
 import httpx
 
@@ -19,6 +20,12 @@ class RemoteWorkerAgent:
     def __init__(self, controller_url: str, api_key: str, *, node_id: str | None = None,
                  compute_classes: tuple[str, ...] = ("light",), lease_seconds: int = 1800,
                  poll_seconds: float = 1.0, handlers: dict[str, Handler] | None = None):
+        parsed = urlparse(str(controller_url))
+        local_hosts = {"localhost", "127.0.0.1", "::1"}
+        if (
+            parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in local_hosts)
+        ) or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise ValueError("Worker controller URL must use HTTPS (HTTP is allowed only for loopback development)")
         self.controller_url = controller_url.rstrip("/")
         self.api_key = api_key
         self.node_id = node_id or f"{socket.gethostname()}-{os.getpid()}"
@@ -52,12 +59,18 @@ class RemoteWorkerAgent:
             r = await client.post(f"{self.controller_url}/workers/heartbeat-job", json=payload, headers=self._headers())
             return r.status_code == 200
 
-    async def upload_artifact(self, content_id: str, path: str):
+    async def upload_artifact(self, job: dict, content_id: str, path: str):
+        """Transfer an artifact under the active lease returned by claim()."""
         import pathlib
         p = pathlib.Path(path)
         with p.open("rb") as fh:
             files = {"file": (p.name, fh, "application/octet-stream")}
-            data = {"node_id": self.node_id, "content_id": content_id}
+            data = {
+                "node_id": self.node_id,
+                "content_id": content_id,
+                "job_id": str(job["id"]),
+                "lease_token": str(job["lease_token"]),
+            }
             async with httpx.AsyncClient(timeout=300) as client:
                 r = await client.post(f"{self.controller_url}/workers/artifact", data=data, files=files, headers=self._headers())
                 r.raise_for_status()

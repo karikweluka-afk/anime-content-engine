@@ -1,4 +1,5 @@
 import json
+import os
 from datetime import datetime, timezone
 from app.database import database
 
@@ -96,6 +97,17 @@ class ProviderRegistry:
         with database.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self._reset_expired(conn)
+            provider = conn.execute("SELECT metadata_json FROM providers WHERE id=?", (provider_id,)).fetchone()
+            metadata = json.loads(provider["metadata_json"] or "{}") if provider else {}
+            if metadata.get("cost_tier") == "free":
+                daily_limit = max(1, int(os.getenv("FREE_PROVIDER_DAILY_REQUEST_LIMIT", "3")))
+                used_today = conn.execute(
+                    "SELECT COUNT(*) FROM provider_usage WHERE provider_id=? AND date(created_at)=date('now') AND units>0",
+                    (provider_id,),
+                ).fetchone()[0]
+                if int(used_today) >= daily_limit:
+                    conn.execute("ROLLBACK")
+                    return False
             row = conn.execute("SELECT remaining FROM provider_capacity WHERE provider_id=?", (provider_id,)).fetchone()
             if row is not None and row["remaining"] is not None:
                 if float(row["remaining"]) < units:

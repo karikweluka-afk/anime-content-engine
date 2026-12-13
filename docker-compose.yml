@@ -5,8 +5,10 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    # Keep the API private on the host; expose it through an authenticated
+    # HTTPS reverse proxy when remote workers need access.
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     volumes:
       - ./data:/app/data
       - ./config:/app/config

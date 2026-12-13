@@ -127,7 +127,12 @@ async def decide_review(
                     raise HTTPException(status_code=409, detail="One or more compilation source tracks are missing")
                 for source_row in source_rows:
                     source_meta = json.loads(source_row["metadata_json"] or "{}")
-                    if source_meta.get("human_review_required", True):
+                    source_review = source_meta.get("human_review")
+                    if (
+                        source_meta.get("human_review_required", True) is not False
+                        or not isinstance(source_review, dict)
+                        or source_review.get("decision") != "approved"
+                    ):
                         raise HTTPException(
                             status_code=409,
                             detail=f"Source track {source_row['id']} must pass human review before its compilation",
@@ -157,7 +162,12 @@ async def decide_review(
                     status_code=422,
                     detail="Approval requires an explicit made-for-kids audience classification",
                 )
-            if request.ai_disclosure_required and not request.ai_disclosed:
+            # The reviewer may add a disclosure requirement, but cannot
+            # waive one already raised by the production/provenance pipeline.
+            ai_disclosure_required = bool(
+                meta.get("ai_disclosure_required", False) or request.ai_disclosure_required
+            )
+            if ai_disclosure_required and not request.ai_disclosed:
                 raise HTTPException(
                     status_code=422,
                     detail="Required synthetic/altered-content disclosure must be confirmed before approval",
@@ -176,7 +186,7 @@ async def decide_review(
                 "audience_classification": request.audience_classification,
                 "privacy_status": request.privacy_status,
                 "human_review_required": False,
-                "ai_disclosure_required": request.ai_disclosure_required,
+                "ai_disclosure_required": ai_disclosure_required,
                 "ai_disclosed": request.ai_disclosed,
                 "human_review": {
                     "decision": "approved",
@@ -192,19 +202,41 @@ async def decide_review(
                 (json.dumps(meta, sort_keys=True), now, content_id),
             )
 
-            assets = conn.execute("SELECT id,metadata_json FROM assets").fetchall()
+            assets = conn.execute("SELECT id,license_status,metadata_json FROM assets").fetchall()
             for asset in assets:
                 try:
                     asset_meta = json.loads(asset["metadata_json"] or "{}")
                 except json.JSONDecodeError:
                     continue
-                if asset_meta.get("content_id") != content_id:
+                linked_ids = set(asset_meta.get("content_ids") or [])
+                if asset_meta.get("content_id"):
+                    linked_ids.add(asset_meta["content_id"])
+                if content_id not in linked_ids:
                     continue
-                asset_meta.update({
+
+                # Snapshot legacy asset-level rights for every other linked
+                # content item before applying this review to only the item
+                # being approved. Shared checksums must not cross-clear rights.
+                rights_by_content = asset_meta.get("content_rights")
+                if not isinstance(rights_by_content, dict):
+                    rights_by_content = {}
+                    asset_meta["content_rights"] = rights_by_content
+                for linked_id in linked_ids:
+                    if linked_id not in rights_by_content:
+                        rights_by_content[str(linked_id)] = {
+                            "license_status": asset["license_status"],
+                            "rights_cleared": asset_meta.get("rights_cleared") is True,
+                            "rights_basis": asset_meta.get("rights_basis"),
+                            "third_party_content": bool(asset_meta.get("third_party_content", False)),
+                            "third_party_rights_cleared": asset_meta.get("third_party_rights_cleared") is True,
+                        }
+                rights_by_content[str(content_id)] = {
+                    "license_status": "commercial_ok",
                     "rights_cleared": True,
                     "rights_basis": request.rights_evidence,
+                    "third_party_content": is_cleared_third_party,
                     "third_party_rights_cleared": True,
-                })
+                }
                 conn.execute(
                     "UPDATE assets SET metadata_json=? WHERE id=?",
                     (json.dumps(asset_meta, sort_keys=True), asset["id"]),

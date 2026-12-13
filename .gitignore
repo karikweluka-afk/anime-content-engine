@@ -20,3 +20,18 @@ data/compilations/*
 data/database/*.db-wal
 data/database/*.db-shm
 data/database/*.db-journal
+
+# SQLite databases and sidecars anywhere in the repository
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Worker uploads and generated runtime state
+data/worker_artifacts/
+data/animation/
+data/production/
+data/longform/
+data/compilations/

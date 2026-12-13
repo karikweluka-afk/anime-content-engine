@@ -14,16 +14,27 @@ from app.production.visuals import build_visual_plan
 from app.production.orchestrator import ProductionOrchestrator
 
 
+def _scene_prompt_for_shot(scene_prompts, shot_index, shot_count):
+    """Map each planned render shot to one episode-specific scene prompt."""
+    if not scene_prompts:
+        return ""
+    if shot_count <= 0 or shot_index < 0 or shot_index >= shot_count:
+        raise ValueError("Invalid visual shot index/count")
+    selected = min(len(scene_prompts) - 1, (shot_index * len(scene_prompts)) // shot_count)
+    return str(scene_prompts[selected]).strip()
+
+
 class ProductionEngine:
     """Deterministic short-production coordinator.
 
     Expensive generation is delegated to the shared provider router. File
     creation, timing, rendering, persistence and QA remain deterministic.
     """
-    def __init__(self, router, *, work_dir="data/production", renderer=None, assets=None):
+    def __init__(self, router, *, work_dir="data/production", renderer=None, assets=None, animation_renderer=None):
         self.router = router
         self.work_dir = Path(work_dir).resolve()
         self.renderer = renderer or FFmpegRenderer()
+        self.animation_renderer = animation_renderer
         self.assets = assets or AssetStore()
         self.orchestrator = ProductionOrchestrator(router, self.assets, self.work_dir)
 
@@ -43,7 +54,7 @@ class ProductionEngine:
             return None
         return json.loads(row["manifest_json"])
 
-    async def produce_short(self, content_id, narration, *, target_seconds=50, voice="default", visual_prompt=None):
+    async def produce_short(self, content_id, narration, *, target_seconds=50, voice="default", visual_prompt=None, visual_prompts=None, motion=False, animation_scenes=None):
         out_dir = self.orchestrator._safe_content_dir(content_id)
         now = datetime.now(timezone.utc).isoformat()
         with database.connect() as conn:
@@ -64,48 +75,100 @@ class ProductionEngine:
         manifest.audio_path = audio["path"]
 
         visual_plan = build_visual_plan(narration, target_seconds)
-        if visual_prompt:
-            # Preserve a caller-supplied art direction while still giving each
-            # scene a distinct visual prompt derived from its narration segment.
-            for shot in visual_plan:
-                shot.prompt = f"{visual_prompt}. Scene: {shot.caption}"
-        if not visual_plan:
-            raise RuntimeError("No visual shots could be planned for this short")
         visual_paths = []
-        for shot in visual_plan:
-            visual_path = out_dir / f"visual-{shot.index:02d}.png"
-            provider_id, _ = await self.router.execute(
-                "image_generation",
-                {"prompt": shot.prompt, "output_path": str(visual_path),
-                 "content_id": content_id, "width": 1080, "height": 1920},
-                commercial_only=True,
-            )
-            if not visual_path.is_file() or visual_path.stat().st_size < 100:
-                raise RuntimeError(f"Image provider returned an invalid scene image: {shot.index}")
-            self.assets.register(
-                "image", visual_path, license_status="commercial_ok",
-                metadata={"provider_id": provider_id, "content_id": content_id,
-                          "shot_index": shot.index, "rights_cleared": provider_id == "procedural-art",
-                          "rights_basis": "provider_license_review_required" if provider_id != "procedural-art" else "original_local_procedural_art",
-                          "third_party_content": provider_id != "procedural-art",
-                          "third_party_rights_cleared": provider_id == "procedural-art",
-                          "ai_generated": provider_id != "procedural-art",
-                          "generation_method": "procedural" if provider_id == "procedural-art" else "hosted_image_model",
-                          "ai_realistic": False},
-            )
-            visual_paths.append(str(visual_path))
-        manifest.visual_paths = visual_paths
-        manifest.state = ProductionState.ASSETS_READY.value
-        self._save_manifest(manifest)
-
-        manifest.state = ProductionState.RENDERING.value
-        self._save_manifest(manifest)
+        visual_provider_ids = []
+        image_cache = {}
         video_path = out_dir / "final.mp4"
-        self.renderer.render(
-            audio=manifest.audio_path, visuals=visual_paths, output=video_path,
-            visual_durations=[shot.duration for shot in visual_plan],
-            subtitle_path=subtitle_path,
-        )
+
+        if animation_scenes is not None:
+            # Full character animation uses locally rendered, reusable 2D puppet
+            # rigs. It intentionally bypasses per-shot image generation entirely.
+            from app.animation.rigged_2d import Rigged2DRenderer
+            if not isinstance(animation_scenes, (list, tuple)) or not animation_scenes:
+                raise ValueError("animation_scenes must be a non-empty scene list")
+            if len(animation_scenes) > 12:
+                raise ValueError("Animated short exceeds the 12-scene production limit")
+            manifest.visual_paths = []
+            manifest.metadata.update({"animation_mode": "rigged_2d", "character_animation": True})
+            manifest.state = ProductionState.ASSETS_READY.value
+            self._save_manifest(manifest)
+            manifest.state = ProductionState.RENDERING.value
+            self._save_manifest(manifest)
+            animation_renderer = self.animation_renderer or Rigged2DRenderer()
+            animation_renderer.render(
+                scenes=animation_scenes, audio=manifest.audio_path, output=video_path,
+                target_seconds=target_seconds, subtitle_path=subtitle_path,
+            )
+            animation_manifest_path = out_dir / "animation-scenes.json"
+            animation_manifest_path.write_text(json.dumps(animation_scenes, ensure_ascii=False, indent=2), encoding="utf-8")
+            self.assets.register(
+                "animation_manifest", animation_manifest_path, license_status="commercial_ok",
+                metadata={"content_id": content_id, "animation_mode": "rigged_2d",
+                          "third_party_content": False, "rights_cleared": True,
+                          "rights_basis": "original_local_animation_scene_data"},
+            )
+            audio_provider_id = audio.get("provider_id", "unknown")
+            hosted_audio = audio_provider_id != "espeak-local"
+        else:
+            if visual_prompts is not None:
+                if not isinstance(visual_prompts, (list, tuple)) or not visual_prompts:
+                    raise ValueError("visual_prompts must be a non-empty list when provided")
+                if any(not str(item).strip() for item in visual_prompts):
+                    raise ValueError("Every supplied scene prompt must be non-empty")
+                for shot in visual_plan:
+                    scene_prompt = _scene_prompt_for_shot(visual_prompts, shot.index, len(visual_plan))
+                    shot.prompt = f"{visual_prompt}. Scene: {scene_prompt}" if visual_prompt else scene_prompt
+            elif visual_prompt:
+                for shot in visual_plan:
+                    shot.prompt = f"{visual_prompt}. Scene: {shot.caption}"
+            if not visual_plan:
+                raise RuntimeError("No visual shots could be planned for this short")
+            for shot in visual_plan:
+                cache_key = shot.prompt.strip()
+                if cache_key in image_cache:
+                    cached_path, provider_id = image_cache[cache_key]
+                    visual_paths.append(cached_path)
+                    visual_provider_ids.append(provider_id)
+                    continue
+                visual_path = out_dir / f"visual-{shot.index:02d}.png"
+                provider_id, _ = await self.router.execute(
+                    "image_generation",
+                    {"prompt": shot.prompt, "output_path": str(visual_path),
+                     "content_id": content_id, "width": 1080, "height": 1920},
+                    commercial_only=True,
+                )
+                if not visual_path.is_file() or visual_path.stat().st_size < 100:
+                    raise RuntimeError(f"Image provider returned an invalid scene image: {shot.index}")
+                local_art = provider_id == "procedural-art"
+                self.assets.register(
+                    "image", visual_path,
+                    license_status="commercial_ok" if local_art else "requires_review",
+                    metadata={"provider_id": provider_id, "content_id": content_id,
+                              "shot_index": shot.index, "rights_cleared": local_art,
+                              "rights_basis": "provider_license_review_required" if provider_id != "procedural-art" else "original_local_procedural_art",
+                              "third_party_content": provider_id != "procedural-art",
+                              "third_party_rights_cleared": local_art,
+                              "ai_generated": provider_id != "procedural-art",
+                              "generation_method": "procedural" if provider_id == "procedural-art" else "hosted_image_model",
+                              "ai_realistic": False},
+                )
+                image_cache[cache_key] = (str(visual_path), provider_id)
+                visual_paths.append(str(visual_path))
+                visual_provider_ids.append(provider_id)
+            manifest.visual_paths = visual_paths
+            manifest.state = ProductionState.ASSETS_READY.value
+            self._save_manifest(manifest)
+            manifest.state = ProductionState.RENDERING.value
+            self._save_manifest(manifest)
+            render_options = {
+                "audio": manifest.audio_path, "visuals": visual_paths, "output": video_path,
+                "visual_durations": [shot.duration for shot in visual_plan],
+                "subtitle_path": subtitle_path,
+            }
+            if motion:
+                render_options["motion"] = True
+            self.renderer.render(**render_options)
+
         manifest.video_path = str(video_path)
         manifest.state = ProductionState.RENDERED.value
         self._save_manifest(manifest)
@@ -120,13 +183,47 @@ class ProductionEngine:
                             video_path=manifest.video_path, duration=actual_duration,
                             min_seconds=max(1, target_seconds - 2), max_seconds=target_seconds + 2)
         manifest.qa = qa | {"actual_duration": actual_duration}
+        audio_provider_id = audio.get("provider_id", "unknown")
+        hosted_audio = audio_provider_id != "espeak-local"
+        hosted_visuals = any(provider_id != "procedural-art" for provider_id in visual_provider_ids)
+        rights_cleared = not hosted_audio and not hosted_visuals
+        self.assets.register(
+            "video", video_path,
+            license_status="commercial_ok" if rights_cleared else "requires_review",
+            metadata={
+                "content_id": content_id,
+                "animation_mode": "rigged_2d" if animation_scenes is not None else "still_art_motion",
+                "character_animation": animation_scenes is not None,
+                "audio_provider_id": audio_provider_id,
+                "visual_provider_ids": sorted(set(visual_provider_ids)),
+                "third_party_content": not rights_cleared,
+                "rights_cleared": rights_cleared,
+            },
+        )
         with database.connect() as conn:
             row = conn.execute("SELECT metadata_json FROM content_items WHERE id=?", (content_id,)).fetchone()
             meta = json.loads(row["metadata_json"] or "{}") if row else {}
-            meta.update({"narration": narration, "copyright_status": "unverified", "copyright_scan_status": "requires_review", "third_party_content": True, "third_party_rights_cleared": False, "policy_status": "pass", "audience_classification": "not_made_for_kids", "spam_risk": False, "deceptive_risk": False, "human_review_required": True, "ai_disclosure_required": False})
+            audio_provider_id = audio.get("provider_id", "unknown")
+            hosted_audio = audio_provider_id != "espeak-local"
+            hosted_visuals = any(provider_id != "procedural-art" for provider_id in visual_provider_ids)
+            media_provenance = {
+                "audio_provider_id": audio_provider_id,
+                "visual_provider_ids": sorted(set(visual_provider_ids)),
+                "unique_visual_generations": len(image_cache),
+                "visual_shot_count": len(visual_plan) if animation_scenes is None else 0,
+                "duplicate_visuals_reused": len(visual_plan) - len(image_cache) if animation_scenes is None else 0,
+                "animation_mode": "rigged_2d" if animation_scenes is not None else "still_art_motion",
+                "character_animation": animation_scenes is not None,
+                "ai_generated_media": hosted_audio or hosted_visuals or animation_scenes is not None,
+                "script_generated_by_ai": animation_scenes is not None,
+                "third_party_content": hosted_audio or hosted_visuals,
+            }
+            meta.update({"narration": narration, "copyright_status": "unverified", "copyright_scan_status": "requires_review", "third_party_content": media_provenance["third_party_content"], "third_party_rights_cleared": not media_provenance["third_party_content"], "media_provenance": media_provenance, "policy_status": "requires_review", "audience_classification": "not_made_for_kids", "spam_risk": False, "deceptive_risk": False, "human_review_required": True, "ai_disclosure_required": media_provenance["ai_generated_media"]})
             conn.execute("UPDATE content_items SET metadata_json=? WHERE id=?", (json.dumps(meta, sort_keys=True), content_id))
         manifest.state = ProductionState.READY_TO_PUBLISH.value if qa["ok"] else ProductionState.FAILED.value
         self._save_manifest(manifest)
         if not qa["ok"]:
             raise RuntimeError("Final QA failed: " + "; ".join(qa["errors"]))
-        return manifest.to_dict()
+        result = manifest.to_dict()
+        result["media_provenance"] = media_provenance
+        return result
