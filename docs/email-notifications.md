@@ -26,7 +26,8 @@ Choose one transport mode: `EMAIL_SMTP_SSL=1` for implicit TLS, or
 - `job_failed`: a stage fails or is queued for retry; the message includes its state.
 - `job_recovered`: expired worker leases are recovered.
 - `job_started`: optional, potentially high-volume per-job start updates.
-- `config_changed`: a safe fingerprint detects changes to selected non-secret runtime settings and YAML configuration files; email reports changed setting/file names, never values or secrets.\n- `monetization_milestone_changed`: reports the current subscriber/watch-hour/Shorts-view progress and YPP/Shorts-module approval state when that snapshot changes. The first configured worker start sends a baseline; later updates are sent after the worker restarts with updated operator-attested YouTube Studio values. The message never includes the approval evidence reference itself.
+- `config_changed`: a safe fingerprint detects changes to selected non-secret runtime settings and YAML configuration files; email reports changed setting/file names, never values or secrets.
+- `monetization_milestone_changed`: reports the current subscriber/watch-hour/Shorts-view progress and YPP/Shorts-module approval state when that snapshot changes. The first configured worker start sends a baseline; later updates are sent after the worker restarts with updated operator-attested YouTube Studio values. The message never includes the approval evidence reference itself.
 
 Default events are service startup, completed jobs, failed jobs, recovered jobs and monetization milestone changes.
 Add `job_started` only if start-of-stage messages are wanted; it can generate many emails.
