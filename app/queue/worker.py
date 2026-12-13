@@ -142,7 +142,7 @@ class Worker:
         sent = await self._notify(
             "monetization_milestone_changed",
             "YouTube monetization milestone update",
-            "\\n".join(lines),
+            "\n".join(lines),
         )
         if not sent:
             return False
