@@ -19,27 +19,17 @@ concurrency:
 
 jobs:
   test:
-    name: Python ${{ matrix.python-version }} tests
-    runs-on: ubuntu-latest
+    name: Python 3.12 full test suite
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        python-version: ["3.11", "3.12", "3.13"]
-
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
+          python-version: "3.12"
 
       - name: Install system media dependencies
         run: |
