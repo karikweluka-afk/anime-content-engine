@@ -10,8 +10,10 @@ on:
       - main
       - feature/ace-step-production-integration
 
-permissions:
-  contents: read
+# The repository is public. CI fetches the exact event commit over HTTPS and
+# deliberately uses no third-party Actions, so the workflow does not depend
+# on the repository's external-action allowlist.
+permissions: {}
 
 concurrency:
   group: python-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -23,18 +25,37 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
+      - name: Fetch the exact commit being tested
+        env:
+          REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          git init .
+          git remote add origin "https://github.com/${REPOSITORY}.git"
+          if [ "${EVENT_NAME}" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "refs/pull/${PR_NUMBER}/merge"
+          else
+            git fetch --no-tags --depth=1 origin "${COMMIT_SHA}"
+          fi
+          git checkout --detach FETCH_HEAD
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - name: Verify runner toolchain
+        run: |
+          python3.12 --version
+          git --version
+          ffmpeg -version | head -n 1 || true
 
       - name: Install system media dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg espeak-ng
+
+      - name: Create isolated Python environment
+        run: |
+          python3.12 -m venv .venv
+          echo "${GITHUB_WORKSPACE}/.venv/bin" >> "${GITHUB_PATH}"
 
       - name: Install Python dependencies
         run: |
