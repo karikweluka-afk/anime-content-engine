@@ -23,7 +23,7 @@ class EmailNotifier:
     @classmethod
     def from_env(cls):
         events = os.getenv("EMAIL_NOTIFICATION_EVENTS",
-            "service_started,job_completed,job_failed,job_recovered,config_changed")
+            "service_started,job_completed,job_failed,job_recovered,config_changed,monetization_milestone_changed")
         return cls(
             enabled=os.getenv("EMAIL_NOTIFICATIONS_ENABLED", "0") == "1",
             host=os.getenv("EMAIL_SMTP_HOST", ""), port=int(os.getenv("EMAIL_SMTP_PORT", "587")),

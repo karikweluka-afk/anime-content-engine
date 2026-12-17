@@ -12,6 +12,7 @@ def test_email_notifier_is_disabled_without_recipient(monkeypatch):
     monkeypatch.setenv("EMAIL_TO", "owner@example.test")
     notifier = EmailNotifier.from_env()
     assert notifier.configured is False
+    assert "monetization_milestone_changed" in notifier.events
     assert notifier.send("service_started", "Worker started", "details") is False
 
 
@@ -86,3 +87,69 @@ def test_configuration_change_notifies_only_after_baseline(tmp_path, monkeypatch
     assert len(notifier.events) == 1
     assert notifier.events[0][0] == "config_changed"
     assert "ANIMATED_SHORTS_ENABLED" in notifier.events[0][2]
+
+
+
+def test_monetization_milestone_changes_are_emailed_once(tmp_path, monkeypatch):
+    from app.database import database
+    from app.database.database import initialize
+
+    db = tmp_path / "notification-milestones.sqlite"
+    monkeypatch.setattr(database, "DEFAULT_DB", db)
+    initialize(db)
+    monkeypatch.setenv("YOUTUBE_MONETIZATION_SUBSCRIBERS", "850")
+    monkeypatch.setenv("YOUTUBE_QUALIFIED_WATCH_HOURS_365D", "2100")
+    monkeypatch.setenv("YOUTUBE_QUALIFIED_SHORTS_VIEWS_90D", "100000")
+    monkeypatch.setenv("YOUTUBE_YPP_AD_REVENUE_APPROVED", "0")
+    monkeypatch.setenv("YOUTUBE_SHORTS_ADS_MODULE_ACCEPTED", "0")
+    monkeypatch.delenv("YOUTUBE_MONETIZATION_EVIDENCE", raising=False)
+
+    class RecordingNotifier:
+        def __init__(self):
+            self.events = []
+        def send(self, event, subject, details):
+            self.events.append((event, subject, details))
+            return True
+
+    notifier = RecordingNotifier()
+    worker = Worker(notifier=notifier)
+    assert asyncio.run(worker.notify_monetization_milestones()) is True
+    assert asyncio.run(worker.notify_monetization_milestones()) is False
+    assert len(notifier.events) == 1
+    event, subject, details = notifier.events[0]
+    assert event == "monetization_milestone_changed"
+    assert "850 / 1,000" in details
+    assert "Production gate: BLOCKED" in details
+    assert "Animated production remains blocked." in details
+
+    monkeypatch.setenv("YOUTUBE_MONETIZATION_SUBSCRIBERS", "1000")
+    monkeypatch.setenv("YOUTUBE_QUALIFIED_WATCH_HOURS_365D", "4000")
+    monkeypatch.setenv("YOUTUBE_YPP_AD_REVENUE_APPROVED", "1")
+    monkeypatch.setenv("YOUTUBE_SHORTS_ADS_MODULE_ACCEPTED", "1")
+    monkeypatch.setenv("YOUTUBE_MONETIZATION_EVIDENCE", "YouTube Studio Earn approval")
+    assert asyncio.run(worker.notify_monetization_milestones()) is True
+    assert len(notifier.events) == 2
+    assert "Production gate: SATISFIED" in notifier.events[1][2]
+    assert "ANIMATED_SHORTS_ENABLED=1" in notifier.events[1][2]
+
+
+def test_monetization_milestone_email_retries_after_delivery_failure(tmp_path, monkeypatch):
+    from app.database import database
+    from app.database.database import initialize
+
+    db = tmp_path / "notification-milestone-retry.sqlite"
+    monkeypatch.setattr(database, "DEFAULT_DB", db)
+    initialize(db)
+
+    class FlakyNotifier:
+        def __init__(self):
+            self.calls = 0
+        def send(self, event, subject, details):
+            self.calls += 1
+            return self.calls > 1
+
+    notifier = FlakyNotifier()
+    worker = Worker(notifier=notifier)
+    assert asyncio.run(worker.notify_monetization_milestones()) is False
+    assert asyncio.run(worker.notify_monetization_milestones()) is True
+    assert notifier.calls == 2
