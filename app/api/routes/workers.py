@@ -122,9 +122,10 @@ async def complete(request: JobAck, _auth=Depends(require_api_key)):
             raise HTTPException(status_code=409, detail="Job lease is no longer valid")
         payload = json.loads(row["payload_json"] or "{}")
         result = request.result or {}
-        if row["type"] == "render_short":
+        if row["type"] in {"render_short", "render_animation"}:
             content_id = str(payload.get("content_id") or "")
-            contract = payload.get("render_contract")
+            contract_key = "render_contract" if row["type"] == "render_short" else "animation_contract"
+            contract = payload.get(contract_key)
             artifact = result.get("artifact")
             checksum = result.get("output_sha256")
             if not content_id or not isinstance(contract, dict) or not isinstance(artifact, str):
@@ -211,15 +212,19 @@ async def download_artifact(
         node = conn.execute(
             "SELECT 1 FROM compute_nodes WHERE node_id=? AND healthy=1", (node_id,)
         ).fetchone()
-    if not node or not row or row["type"] != "render_short" or row["status"] != "running":
+    if not node or not row or row["type"] not in {"render_short", "render_animation"} or row["status"] != "running":
         raise HTTPException(status_code=409, detail="No active render lease")
     if row["worker_id"] != node_id or row["lease_token"] != lease_token or row["lease_until"] <= datetime.now(timezone.utc).isoformat():
         raise HTTPException(status_code=409, detail="Render lease is no longer valid")
     try:
         payload = json.loads(row["payload_json"] or "{}")
-        contract = payload["render_contract"]
+        contract = payload["render_contract"] if row["type"] == "render_short" else payload["animation_contract"]
         content_id = str(payload["content_id"])
-        allowed = {contract["audio_name"], *contract["visual_names"]}
+        allowed = {contract["audio_name"]}
+        if row["type"] == "render_short":
+            allowed.update(contract["visual_names"])
+        else:
+            allowed.add(contract["scenes_name"])
         if contract.get("subtitle_name"):
             allowed.add(contract["subtitle_name"])
     except (KeyError, TypeError, ValueError):
@@ -268,9 +273,10 @@ async def upload_artifact(
     safe_name = Path(file.filename or "artifact.bin").name
     if safe_name in {"", ".", ".."} or safe_name != file.filename:
         raise HTTPException(status_code=400, detail="Invalid filename")
-    if job_payload.get("render_contract") is None or job_payload.get("render_contract", {}).get("output_name") != safe_name:
+    contract = job_payload.get("render_contract") or job_payload.get("animation_contract")
+    if not contract or contract.get("output_name") != safe_name:
         raise HTTPException(status_code=403, detail="Filename is not the output declared by this render job")
-    if job["type"] != "render_short":
+    if job["type"] not in {"render_short", "render_animation"}:
         raise HTTPException(status_code=403, detail="Only render jobs may upload render artifacts")
     try:
         max_bytes = int(os.getenv("ACE_MAX_ARTIFACT_BYTES", str(512 * 1024 * 1024)))
