@@ -133,6 +133,12 @@ def build_animation_handler(agent: RemoteWorkerAgent):
 
 
 async def main() -> None:
+    # This setting is process-local: it isolates the animation worker from
+    # ACE-Step's separately launched GPU-0 process. On dual-T4 Kaggle, set
+    # ACE_ANIMATION_CUDA_DEVICE=1 and ACE_ANIMATION_VIDEO_CODEC=h264_nvenc.
+    animation_gpu = os.getenv("ACE_ANIMATION_CUDA_DEVICE")
+    if animation_gpu is not None:
+        os.environ["CUDA_VISIBLE_DEVICES"] = animation_gpu
     controller_url = os.environ["ACE_CONTROLLER_URL"]
     api_key = os.environ["ACE_API_KEY"]
     classes = tuple(
