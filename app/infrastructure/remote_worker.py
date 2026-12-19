@@ -102,13 +102,17 @@ class RemoteWorkerAgent:
         name = Path(filename).name
         if name != filename or name in {"", ".", ".."} or "/" in name or "\\" in name:
             raise ValueError("Invalid artifact filename")
-        query = f"node_id={quote(self.node_id)}&lease_token={quote(str(job['lease_token']))}"
-        path = f"/workers/artifact/{quote(str(job['id']), safe='')}/{quote(name, safe='')}?{query}"
+        path = f"/workers/artifact/{quote(str(job['id']), safe='')}/{quote(name, safe='')}"
+        headers = {
+            **self._headers(),
+            "X-Worker-Node": self.node_id,
+            "X-Worker-Lease": str(job["lease_token"]),
+        }
         target = Path(destination).resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_name(f".{target.name}.{os.getpid()}.part")
         try:
-            async with self._client.stream("GET", f"{self.controller_url}{path}", headers=self._headers()) as response:
+            async with self._client.stream("GET", f"{self.controller_url}{path}", headers=headers) as response:
                 response.raise_for_status()
                 with temporary.open("xb") as stream:
                     async for chunk in response.aiter_bytes(1024 * 1024):
