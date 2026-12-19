@@ -99,7 +99,7 @@ def test_worker_artifact_upload_enforces_size_limit_and_cleans_partial_file(tmp_
     monkeypatch.setenv('ACE_ARTIFACT_INBOX', str(tmp_path / 'limited-inbox'))
     from app.main import app
     q = JobQueue()
-    job_id = q.enqueue('render_short', render_payload('music-safe'), compute_class='heavy')
+    job_id = q.enqueue('render_short', render_payload('music-safe', 'large.mp4'), compute_class='heavy')
     with TestClient(app) as client:
         client.post('/workers/register', headers={'X-API-Key': 'secret'}, json={
             'node_id': 'remote-b', 'cpu': 2, 'memory_gb': 8, 'classes': ['heavy'],
@@ -205,7 +205,7 @@ def test_worker_artifact_upload_rejects_wrong_content_and_stale_lease(tmp_path, 
         assert wrong_content.status_code == 403
         stale = client.post('/workers/artifact', headers={'X-API-Key': 'secret'},
             data={**common, 'content_id': 'expected-content', 'lease_token': 'stale-token'},
-            files={'file': ('artifact.bin', b'x', 'application/octet-stream')})
+            files={'file': ('artifact.mp4', b'x', 'video/mp4')})
         assert stale.status_code == 409
     assert not list((tmp_path / 'lease-inbox').rglob('*'))
 
@@ -220,7 +220,7 @@ def test_worker_artifact_upload_rejects_symlink_escape(tmp_path, monkeypatch):
     monkeypatch.setenv('ACE_ARTIFACT_INBOX', str(inbox))
     from app.main import app
     q = JobQueue()
-    job_id = q.enqueue('render_short', render_payload('music-safe'), compute_class='heavy')
+    job_id = q.enqueue('render_short', render_payload('music-safe', 'escape.mp4'), compute_class='heavy')
     with TestClient(app) as client:
         client.post('/workers/register', headers={'X-API-Key': 'secret'}, json={
             'node_id': 'symlink-node', 'cpu': 2, 'memory_gb': 8, 'classes': ['heavy'],
