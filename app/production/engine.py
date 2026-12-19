@@ -12,6 +12,8 @@ from app.production.state import ProductionState
 from app.production.subtitles import make_srt, timed_segments
 from app.production.visuals import build_visual_plan
 from app.production.orchestrator import ProductionOrchestrator
+from app.queue.queue import JobQueue
+from app.production.render_job import stage_render_inputs
 
 
 def _scene_prompt_for_shot(scene_prompts, shot_index, shot_count):
@@ -37,6 +39,8 @@ class ProductionEngine:
         self.animation_renderer = animation_renderer
         self.assets = assets or AssetStore()
         self.orchestrator = ProductionOrchestrator(router, self.assets, self.work_dir)
+        self.queue = JobQueue()
+        self.artifact_root = Path("data/worker_artifacts").resolve()
 
     def _save_manifest(self, manifest: ProductionManifest):
         now = datetime.now(timezone.utc).isoformat()
@@ -167,7 +171,35 @@ class ProductionEngine:
             }
             if motion:
                 render_options["motion"] = True
-            self.renderer.render(**render_options)
+
+            # Oracle is the control plane: stage immutable inputs and enqueue
+            # the heavy render for a separately registered worker.
+            contract, staged_inputs = stage_render_inputs(
+                content_id, manifest.audio_path, visual_paths,
+                root=self.artifact_root, target_seconds=int(target_seconds),
+                width=1080, height=1920, fps=30,
+            )
+            manifest.metadata.update({
+                "render_mode": "still_art_motion",
+                "render_contract": contract.to_payload(),
+                "render_inputs_dir": str(staged_inputs),
+            })
+            manifest.state = ProductionState.RENDERING.value
+            self._save_manifest(manifest)
+            render_job_id = self.queue.enqueue(
+                "render_short",
+                {"content_id": content_id, "render_contract": contract.to_payload()},
+                priority=70,
+                idempotency_key=f"render-short:{content_id}:{contract.audio_sha256}",
+                compute_class="heavy",
+            )
+            return {
+                "content_id": content_id,
+                "state": ProductionState.RENDERING.value,
+                "render_job_id": render_job_id,
+                "render_contract": contract.to_payload(),
+                "status": "render_queued",
+            }
 
         manifest.video_path = str(video_path)
         manifest.state = ProductionState.RENDERED.value
