@@ -2,6 +2,15 @@
 
 Modular cloud-oriented automation engine for anime/manga Shorts and character-driven music production.
 
+
+## Current architecture and production direction (December 2026)
+
+The current system direction is **SYSTEMA ULTIMUM** with Oracle as the persistent control plane and a temporary Kaggle dual-T4 execution environment: GPU 0 is reserved for ACE-Step 1.5 music generation, GPU 1 for 2D animation generation, and CPU/FFmpeg for deterministic assembly. The two GPUs have separate 14.56 GB VRAM pools; they are not one combined device. Kaggle outputs must be checkpointed and exported to durable storage because sessions are temporary.
+
+**Current source of truth:** [Distributed production architecture](docs/current-production-architecture.md). This supersedes older DEAD SERVER / rigged-2D creative and deployment assumptions where they conflict with the current series direction. The architecture document distinguishes validated hardware facts from components that still require integration and end-to-end testing.
+
+Publishing target is fully automatic after automated rights, copyright, platform-policy, audience, synthetic-media disclosure, integrity and quality checks pass. No manual approval workflow is intended. A failed or inconclusive automated check holds the item and prevents upload. Do not interpret this target as proof that the current code has already completed the migration; see the architecture document's implementation gaps.
+
 ## DEAD SERVER — full 2D character animation
 
 The Anime Villain original series now has a separate rigged 2D character-animation path. It uses reusable articulated undead, holy knight, holy maiden and princess puppets, with animated movement, combat poses, weapons, magic effects, scene backgrounds, speech panels, narration and timed subtitles. The local renderer uses Pillow and FFmpeg and bypasses per-shot hosted image generation.
