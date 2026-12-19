@@ -49,7 +49,22 @@ class YouTubeSafetyGate:
                 return {"ok": False, "errors": ["content item does not exist"], "warnings": [], "flags": []}
             meta = json.loads(item["metadata_json"] or "{}")
 
-            combined_text = " ".join(str(meta.get(k, "")) for k in ("narration", "lyrics", "title", "description"))
+            episode = meta.get("episode") if isinstance(meta.get("episode"), dict) else {}
+            scene_text = " ".join(
+                str(scene.get(key) or "")
+                for scene in (episode.get("scenes") or [])
+                if isinstance(scene, dict)
+                for key in ("action", "dialogue", "visual_prompt")
+            )
+            combined_text = " ".join([
+                str(item["title"] or ""),
+                *(str(meta.get(k) or "") for k in (
+                    "narration", "lyrics", "title", "description", "youtube_title",
+                )),
+                str(episode.get("narration") or ""),
+                str(episode.get("logline") or ""),
+                scene_text,
+            ])
             text_risks = scan_text_policy(combined_text)
             if text_risks:
                 errors.append("policy scanner flagged high-risk content: " + ", ".join(text_risks))
