@@ -296,7 +296,11 @@ class ProductionEngine:
                 "render_short",
                 {"content_id": content_id, "render_contract": contract.to_payload()},
                 priority=70,
-                idempotency_key=f"render-short:{content_id}:{contract.audio_sha256}",
+                idempotency_key=(
+                    "render-short:" + content_id + ":" + __import__("hashlib").sha256(
+                        json.dumps(contract.to_payload(), sort_keys=True).encode("utf-8")
+                    ).hexdigest()
+                ),
                 compute_class="heavy",
             )
             return {
