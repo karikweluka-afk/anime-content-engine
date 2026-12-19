@@ -74,6 +74,7 @@ class Workflow:
         worker.register("generate_script", self.generate_script)
         worker.register("produce_short", self.produce_short)
         worker.register("finalize_render", self.finalize_render)
+        worker.register("recheck_held_publications", self.recheck_held_publications)
         worker.register("plan_animated_comedy", self.plan_animated_comedy)
         worker.register("produce_animated_comedy", self.produce_animated_comedy)
         worker.register("publish_youtube", self.publish_youtube)
@@ -295,6 +296,78 @@ class Workflow:
         # approval endpoint is created; a future evidence update may re-run
         # the admission check and enqueue publication.
         return {"status": "held_by_automated_gate", "errors": gate.get("errors", [])}
+
+
+    async def recheck_held_publications(self, job):
+        """Automatically re-admit previously held content when evidence changes."""
+        if self.publisher is None:
+            return {"status": "disabled", "reason": "YouTube publisher is not configured"}
+        from pathlib import Path
+        from app.queue.queue import JobQueue
+        with connect() as conn:
+            items = conn.execute(
+                "SELECT id FROM content_items WHERE status='ready_to_publish' ORDER BY updated_at"
+            ).fetchall()
+            assets = conn.execute(
+                "SELECT asset_type,uri,metadata_json FROM assets WHERE asset_type='video'"
+            ).fetchall()
+            publications = conn.execute(
+                "SELECT content_item_id,status FROM publications WHERE platform='youtube'"
+            ).fetchall()
+            publish_jobs = conn.execute(
+                "SELECT id,status,payload_json FROM jobs WHERE type='publish_youtube'"
+            ).fetchall()
+
+        publication_state = {row["content_item_id"]: row["status"] for row in publications}
+        pending = set()
+        attempts = {}
+        for row in publish_jobs:
+            try:
+                payload = json.loads(row["payload_json"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            cid = str(payload.get("content_id") or "")
+            if not cid:
+                continue
+            attempts[cid] = attempts.get(cid, 0) + 1
+            if row["status"] in {"pending", "running"}:
+                pending.add(cid)
+
+        videos = {}
+        for asset in assets:
+            try:
+                metadata = json.loads(asset["metadata_json"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            cid = str(metadata.get("content_id") or "")
+            if cid:
+                videos.setdefault(cid, asset["uri"])
+
+        queued, held, skipped = [], [], []
+        queue = JobQueue()
+        for item in items:
+            cid = str(item["id"])
+            if publication_state.get(cid) in {"published", "publishing"} or cid in pending:
+                skipped.append(cid)
+                continue
+            video_path = videos.get(cid)
+            if not video_path or not Path(video_path).is_file():
+                held.append({"content_id": cid, "errors": ["verified video asset is missing"]})
+                continue
+            admission = self.publish_gate.check(cid, video_path)
+            if not admission.get("ok"):
+                held.append({"content_id": cid, "errors": admission.get("errors", [])})
+                continue
+            attempt = attempts.get(cid, 0) + 1
+            job_id = queue.enqueue(
+                "publish_youtube",
+                {"content_id": cid, "video_path": video_path},
+                priority=60,
+                idempotency_key=f"publish-youtube:{cid}:attempt:{attempt}",
+                compute_class="light",
+            )
+            queued.append({"content_id": cid, "job_id": job_id})
+        return {"queued": queued, "held": held, "skipped": skipped}
 
 
     async def plan_animated_comedy(self, job):
