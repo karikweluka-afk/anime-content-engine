@@ -196,7 +196,7 @@ def stage_render_inputs(
         subtitle = Path(subtitle_path).resolve(strict=True)
         if not subtitle.is_file() or subtitle.suffix.lower() != ".srt":
             raise ValueError("Subtitle input must be an existing .srt file")
-        subtitle_name = "captions.srt"
+        subtitle_name = "captions-" + sha256_file(subtitle)[:16] + ".srt"
         subtitle_target = inputs / subtitle_name
         if not subtitle_target.exists():
             shutil.copyfile(subtitle, subtitle_target)
