@@ -15,6 +15,9 @@ command -v ffmpeg >/dev/null || { echo "ffmpeg missing" >&2; exit 2; }
 ffmpeg -hide_banner -encoders 2>/dev/null | grep -q h264_nvenc || {
   echo "FFmpeg lacks h264_nvenc; refusing CPU fallback" >&2; exit 2;
 }
+ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=black:s=64x64:r=1 -frames:v 1 -c:v h264_nvenc -f null - || {
+  echo "NVENC hardware smoke test failed; refusing CPU fallback" >&2; exit 2;
+}
 python - <<'PY'
 import os, torch
 if not torch.cuda.is_available() or torch.cuda.device_count() != 1:
