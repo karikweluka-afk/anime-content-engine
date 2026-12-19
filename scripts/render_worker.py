@@ -41,10 +41,15 @@ def build_render_handler(agent: RemoteWorkerAgent):
         await agent.download_artifact(job, contract.audio_name, job_root / contract.audio_name)
         for name in contract.visual_names:
             await agent.download_artifact(job, name, job_root / name)
+        if contract.subtitle_name:
+            await agent.download_artifact(job, contract.subtitle_name, job_root / contract.subtitle_name)
 
         audio, visuals = verify_render_inputs(contract, job_root)
+        subtitle_path = job_root / contract.subtitle_name if contract.subtitle_name else None
+        if subtitle_path is not None and sha256_file(subtitle_path) != contract.subtitle_sha256:
+            raise RuntimeError("Subtitle input checksum mismatch")
         output = job_root / contract.output_name
-        durations = [contract.target_seconds / len(visuals)] * len(visuals)
+        durations = list(contract.visual_durations) or [contract.target_seconds / len(visuals)] * len(visuals)
         FFmpegRenderer().render(
             audio=audio,
             visuals=visuals,
@@ -53,7 +58,8 @@ def build_render_handler(agent: RemoteWorkerAgent):
             height=contract.height,
             fps=contract.fps,
             visual_durations=durations,
-            motion=True,
+            motion=contract.motion,
+            subtitle_path=subtitle_path,
         )
 
         errors = validate_artifact(output, min_bytes=1024)
