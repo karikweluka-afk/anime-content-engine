@@ -5,7 +5,7 @@ from pathlib import Path
 from app.animation.rigged_2d import normalize_scene
 
 class GPU2DRenderer:
-    def __init__(self, *, width=720, height=1280, fps=24, device="cuda:0", ffmpeg="ffmpeg"):
+    def __init__(self, *, width=720, height=1280, fps=24, max_scenes=12, device="cuda:0", ffmpeg="ffmpeg"):
         try:
             import torch
         except ImportError as exc:
@@ -15,7 +15,7 @@ class GPU2DRenderer:
         if not str(device).startswith("cuda"):
             raise ValueError("GPU animation requires CUDA")
         self.t=torch; self.device=torch.device(device)
-        self.w,self.h,self.fps=int(width),int(height),int(fps); self.ffmpeg=ffmpeg
+        self.w,self.h,self.fps=int(width),int(height),int(fps); self.max_scenes=int(max_scenes); self.ffmpeg=ffmpeg
         if self.w<320 or self.h<568 or self.w%2 or self.h%2 or not 6<=self.fps<=30:
             raise ValueError("Invalid GPU animation dimensions or frame rate")
         self.y,self.x=torch.meshgrid(torch.arange(self.h,device=self.device,dtype=torch.float32),
@@ -126,9 +126,9 @@ class GPU2DRenderer:
         if scene["camera"] in {"shake","pan_left","pan_right"}:
             shift=int(math.sin(t*(55 if scene["camera"]=="shake" else math.pi))*self.w*(.009 if scene["camera"]=="shake" else .035))
             self.frame=self.t.roll(self.frame,shifts=shift if scene["camera"]!="pan_left" else -shift,dims=1)
-        return self.frame.clamp(0,255).byte().permute(1,2,0).contiguous().cpu().numpy().tobytes()
+        return self.frame.clamp(0,255).byte().contiguous().cpu().numpy().tobytes()
     def render(self,*,scenes,audio,output,target_seconds=55,subtitle_path=None):
-        if not scenes or not isinstance(scenes,(list,tuple)) or len(scenes)>12: raise ValueError("GPU animation requires 1-12 scenes")
+        if not scenes or not isinstance(scenes,(list,tuple)) or len(scenes)>self.max_scenes: raise ValueError(f"GPU animation requires 1-{self.max_scenes} scenes")
         specs=[normalize_scene(s) for s in scenes]; target=float(target_seconds)
         if not math.isfinite(target) or not 5<=target<=60: raise ValueError("Animation duration must be 5-60 seconds")
         audio,output=Path(audio),Path(output)
