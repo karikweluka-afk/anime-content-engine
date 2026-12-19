@@ -4,6 +4,7 @@ from pathlib import Path
 
 from app.database import database
 from app.publishing.safety import YouTubeSafetyGate
+from app.publishing.media_qc import MediaQCError, inspect_media
 
 
 class PublishGate:
@@ -126,6 +127,14 @@ class PublishGate:
             errors.append("publish video file does not exist")
         elif path.stat().st_size == 0:
             errors.append("publish video file is empty")
+        else:
+            # Music releases require measurable, audible audio. A container with
+            # an AAC stream is not enough: the previous release measured -91 dB.
+            require_audio = item["type"] in {"music_longform", "music_video"}
+            try:
+                media_report = inspect_media(path, require_audio=require_audio)
+            except MediaQCError as exc:
+                errors.append(f"media QC failed: {exc}")
         errors.extend(safety.get("errors", []))
 
         import uuid
