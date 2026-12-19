@@ -55,7 +55,7 @@ class Worker:
             "ANALYTICS_DETAIL_VIDEO_LIMIT",
             "YOUTUBE_REPORTING_ENABLED", "FEEDBACK_MIN_SAMPLES", "FEEDBACK_MIN_CONFIDENCE",
             "FREE_PROVIDER_DAILY_REQUEST_LIMIT", "OLLAMA_ENABLED",
-            "GROQ_FREE_TIER_CONFIRMED", "OPENROUTER_FREE_TIER_CONFIRMED",
+            "GEMINI_FREE_TIER_CONFIRMED", "GROQ_FREE_TIER_CONFIRMED", "OPENROUTER_FREE_TIER_CONFIRMED",
         )
         snapshot = {key: os.getenv(key, "") for key in safe_keys}
         for relative in (

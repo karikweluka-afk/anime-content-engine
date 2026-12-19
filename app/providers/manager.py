@@ -12,7 +12,7 @@ class ProviderManager:
     """Loads configured providers and attaches only providers with credentials."""
 
     LOCAL_FREE_ADAPTERS = {"espeak", "procedural_music", "procedural_image", "ollama"}
-    REMOTE_FREE_ADAPTERS = {"groq", "openrouter"}
+    REMOTE_FREE_ADAPTERS = {"gemini", "groq", "openrouter"}
 
     def __init__(self, config_path="config/providers.yaml", registry=None):
         self.config_path = Path(config_path)

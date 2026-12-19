@@ -4,13 +4,14 @@ providers:
     kind: llm
     adapter: gemini
     capabilities: [text_generation, research, scripting, fact_check]
-    license_status: requires_review
+    license_status: commercial_ok
     enabled: true
     metadata:
       api_key_env: GEMINI_API_KEY
       model: gemini-3.6-flash
       pool_priority: 10
-      cost_tier: paid
+      cost_tier: free
+      free_tier_confirmation_env: GEMINI_FREE_TIER_CONFIRMED
     capacity: {}
 
   # Groq GPT-OSS 20B is Apache-2.0 licensed. The API can be free or metered

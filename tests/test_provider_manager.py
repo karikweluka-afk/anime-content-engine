@@ -64,3 +64,33 @@ providers:
     manager = ProviderManager(config)
     router = manager.load()
     assert "groq-free" in router.adapters
+
+
+
+def test_gemini_provider_requires_explicit_free_tier_confirmation(tmp_path, monkeypatch):
+    config = tmp_path / "providers.yaml"
+    config.write_text(""" 
+providers:
+  - id: gemini-free
+    kind: llm
+    adapter: gemini
+    capabilities: [text_generation]
+    license_status: commercial_ok
+    enabled: true
+    metadata:
+      api_key_env: TEST_GEMINI_KEY
+      model: gemini-3.6-flash
+      cost_tier: free
+      free_tier_confirmation_env: TEST_GEMINI_FREE_CONFIRMED
+""")
+    monkeypatch.setenv("TEST_GEMINI_KEY", "test-key")
+    monkeypatch.delenv("TEST_GEMINI_FREE_CONFIRMED", raising=False)
+    manager = ProviderManager(config)
+    router = manager.load()
+    assert "gemini-free" not in router.adapters
+    assert manager.registry.get("gemini-free")["health"] == "budget_disabled"
+
+    monkeypatch.setenv("TEST_GEMINI_FREE_CONFIRMED", "1")
+    manager = ProviderManager(config)
+    router = manager.load()
+    assert "gemini-free" in router.adapters
