@@ -61,7 +61,6 @@ async def main():
                 pass
 
     await worker.notify_configuration_changes()
-    await worker.notify_monetization_milestones()
     task = asyncio.create_task(tick())
     try:
         await worker.run_forever()
