@@ -171,9 +171,12 @@ class RemoteWorkerAgent:
         lost = asyncio.Event()
         heartbeat = asyncio.create_task(self._heartbeat_loop(job, lost))
         task = asyncio.create_task(handler(job))
+        lease_lost_waiter = asyncio.create_task(lost.wait())
         try:
-            done, _ = await asyncio.wait({task}, return_when=asyncio.FIRST_COMPLETED)
-            if lost.is_set():
+            done, _ = await asyncio.wait(
+                {task, lease_lost_waiter}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if lease_lost_waiter in done and lost.is_set():
                 task.cancel()
                 raise LeaseLost("Controller lease was lost while rendering")
             result = await task
@@ -196,7 +199,7 @@ class RemoteWorkerAgent:
             heartbeat.cancel()
             if not task.done():
                 task.cancel()
-            await asyncio.gather(heartbeat, task, return_exceptions=True)
+            await asyncio.gather(heartbeat, lease_lost_waiter, task, return_exceptions=True)
 
     async def run(self) -> None:
         self.work_dir.mkdir(parents=True, exist_ok=True)
