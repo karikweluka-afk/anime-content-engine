@@ -19,6 +19,8 @@ if str(PROJECT_ROOT) not in sys.path:
 from app.infrastructure.remote_worker import RemoteWorkerAgent
 from app.production.qa import validate_artifact
 from app.production.render import FFmpegRenderer
+from app.animation.rigged_2d import Rigged2DRenderer
+from app.production.animation_job import AnimationJobContract, verify_animation_inputs
 from app.production.render_job import (
     RenderJobContract,
     sha256_file,
@@ -80,6 +82,56 @@ def build_render_handler(agent: RemoteWorkerAgent):
     return render_short
 
 
+def build_animation_handler(agent: RemoteWorkerAgent):
+    """Render the controller-staged procedural 2D scene manifest remotely."""
+    async def render_animation(job: dict) -> dict:
+        payload = job.get("payload") or {}
+        contract = AnimationJobContract.from_payload(payload.get("animation_contract"))
+        if payload.get("content_id") != contract.content_id:
+            raise ValueError("Job content_id does not match the animation contract")
+
+        job_root = (agent.work_dir / contract.content_id / str(job["id"])).resolve()
+        if agent.work_dir not in job_root.parents:
+            raise ValueError("Animation work directory escapes configured worker root")
+        job_root.mkdir(parents=True, exist_ok=True)
+
+        await agent.download_artifact(job, contract.audio_name, job_root / contract.audio_name)
+        await agent.download_artifact(job, contract.scenes_name, job_root / contract.scenes_name)
+        if contract.subtitle_name:
+            await agent.download_artifact(job, contract.subtitle_name, job_root / contract.subtitle_name)
+
+        audio, scenes_path, subtitle_path = verify_animation_inputs(contract, job_root)
+        import json
+        scenes = json.loads(scenes_path.read_text(encoding="utf-8"))
+        if not isinstance(scenes, list) or not scenes:
+            raise ValueError("Animation scene manifest must contain a non-empty array")
+
+        output = job_root / contract.output_name
+        renderer = Rigged2DRenderer(
+            width=contract.width, height=contract.height, fps=contract.fps,
+            max_scenes=12,
+        )
+        renderer.render(
+            scenes=scenes, audio=audio, output=output,
+            target_seconds=contract.target_seconds, subtitle_path=subtitle_path,
+        )
+        errors = validate_artifact(output, min_bytes=1024)
+        if errors:
+            raise RuntimeError("Animation output failed artifact validation: " + ", ".join(errors))
+        output_sha256 = sha256_file(output)
+        upload = await agent.upload_artifact(job, contract.content_id, output)
+        if int(upload.get("size", 0)) != output.stat().st_size:
+            raise RuntimeError("Controller reported an unexpected uploaded animation size")
+        return {
+            "artifact": contract.output_name,
+            "output_sha256": output_sha256,
+            "size_bytes": output.stat().st_size,
+            "contract_schema_version": contract.schema_version,
+            "render_mode": "rigged_2d",
+        }
+    return render_animation
+
+
 async def main() -> None:
     controller_url = os.environ["ACE_CONTROLLER_URL"]
     api_key = os.environ["ACE_API_KEY"]
@@ -100,6 +152,7 @@ async def main() -> None:
         work_dir=os.getenv("ACE_RENDER_WORK_DIR", "data/render-worker"),
     )
     agent.handlers["render_short"] = build_render_handler(agent)
+    agent.handlers["render_animation"] = build_animation_handler(agent)
     await agent.run()
 
 
