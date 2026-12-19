@@ -149,3 +149,64 @@ def test_tampered_animation_scene_manifest_is_rejected(tmp_path: Path):
     (inputs / contract.scenes_name).write_text("[]", encoding="utf-8")
     with pytest.raises(RuntimeError, match="scene manifest checksum"):
         verify_animation_inputs(contract, inputs)
+
+
+def test_remote_animation_handler_renders_and_uploads_verified_mp4(tmp_path: Path):
+    import asyncio
+    import subprocess
+    from app.production.animation_job import stage_animation_render_inputs
+    from scripts.render_worker import build_animation_handler
+
+    audio = tmp_path / "voice.wav"
+    subprocess.run([
+        "ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=5",
+        "-c:a", "pcm_s16le", str(audio),
+    ], check=True, capture_output=True)
+    scenes = [{
+        "action": "The Warden advances through the crypt",
+        "animation": {
+            "background": "crypt",
+            "characters": [
+                {"name": "Ruin", "action": "walk", "position": "left"},
+                {"name": "Radiant Champion", "action": "attack", "position": "right"},
+            ],
+            "effects": ["necromancy", "holy"],
+            "duration_seconds": 5,
+        },
+    }]
+    contract, controller_inputs = stage_animation_render_inputs(
+        "worker-animation-e2e", audio, scenes, root=tmp_path / "controller",
+        target_seconds=5, width=320, height=568, fps=6,
+    )
+
+    class FakeAgent:
+        def __init__(self):
+            self.work_dir = tmp_path / "worker"
+            self.uploaded = None
+
+        async def download_artifact(self, job, filename, destination):
+            import shutil
+            target = Path(destination)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(controller_inputs / filename, target)
+            return target
+
+        async def upload_artifact(self, job, content_id, path):
+            self.uploaded = Path(path).read_bytes()
+            return {"size": len(self.uploaded)}
+
+    agent = FakeAgent()
+    handler = build_animation_handler(agent)
+    job = {
+        "id": "worker-animation-job",
+        "payload": {
+            "content_id": "worker-animation-e2e",
+            "animation_contract": contract.to_payload(),
+        },
+    }
+    result = asyncio.run(handler(job))
+    assert result["render_mode"] == "rigged_2d"
+    assert result["artifact"] == "final.mp4"
+    assert result["size_bytes"] == len(agent.uploaded)
+    assert len(agent.uploaded) > 1024
+    assert len(result["output_sha256"]) == 64
