@@ -99,8 +99,31 @@ def stage_animation_render_inputs(
     scenes_hash = __import__("hashlib").sha256(scene_bytes).hexdigest()
     scenes_name = "scenes-" + scenes_hash[:16] + ".json"
 
+    def stage_copy(source: Path, name: str, expected_sha256: str) -> None:
+        target = inputs / name
+        if target.is_symlink():
+            raise ValueError("Staged animation inputs cannot be symlinks")
+        if target.exists():
+            if sha256_file(target) != expected_sha256:
+                raise FileExistsError("Staged animation input conflicts with its content hash")
+            return
+        fd, temp_name = tempfile.mkstemp(prefix=".stage-", dir=inputs)
+        temporary = Path(temp_name)
+        try:
+            with source.open("rb") as src, os.fdopen(fd, "wb") as dst:
+                shutil.copyfileobj(src, dst, length=1024 * 1024)
+                dst.flush()
+                os.fsync(dst.fileno())
+            if sha256_file(temporary) != expected_sha256:
+                raise RuntimeError("Animation input changed while it was being staged")
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
+
     def stage_bytes(name: str, data: bytes) -> None:
         target = inputs / name
+        if target.is_symlink():
+            raise ValueError("Staged animation inputs cannot be symlinks")
         if target.exists():
             if sha256_file(target) != __import__("hashlib").sha256(data).hexdigest():
                 raise FileExistsError("Staged animation input already exists with different bytes")
@@ -117,11 +140,8 @@ def stage_animation_render_inputs(
             temporary.unlink(missing_ok=True)
 
     audio_target = inputs / audio_name
-    if audio_target.exists():
-        if sha256_file(audio_target) != sha256_file(audio):
-            raise FileExistsError("Staged animation audio conflicts with its content hash")
-    else:
-        shutil.copyfile(audio, audio_target)
+    audio_digest = sha256_file(audio)
+    stage_copy(audio, audio_name, audio_digest)
     stage_bytes(scenes_name, scene_bytes)
 
     subtitle_name = subtitle_hash = None
@@ -131,17 +151,13 @@ def stage_animation_render_inputs(
             raise ValueError("Animation subtitles must be an existing .srt file")
         subtitle_hash = sha256_file(subtitle)
         subtitle_name = "captions-" + subtitle_hash[:16] + ".srt"
-        target = inputs / subtitle_name
-        if not target.exists():
-            shutil.copyfile(subtitle, target)
-        elif sha256_file(target) != subtitle_hash:
-            raise FileExistsError("Staged animation subtitle conflicts with its content hash")
+        stage_copy(subtitle, subtitle_name, subtitle_hash)
 
     contract = AnimationJobContract(
         schema_version=1, content_id=cid, audio_name=audio_name,
         scenes_name=scenes_name, output_name="final.mp4",
         width=int(width), height=int(height), fps=int(fps),
-        target_seconds=int(target_seconds), audio_sha256=sha256_file(audio_target),
+        target_seconds=int(target_seconds), audio_sha256=audio_digest,
         scenes_sha256=sha256_file(inputs / scenes_name),
         subtitle_name=subtitle_name, subtitle_sha256=subtitle_hash,
     )
