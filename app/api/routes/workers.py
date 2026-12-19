@@ -41,6 +41,7 @@ class JobAck(BaseModel):
     node_id: str
     job_id: str
     lease_token: str
+    result: dict = Field(default_factory=dict)
 
 
 class JobFailure(JobAck):
