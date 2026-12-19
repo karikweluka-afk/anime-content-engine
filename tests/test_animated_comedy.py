@@ -561,7 +561,7 @@ def test_animated_production_requires_all_youtube_ad_revenue_milestones():
     assert require_animated_production_milestones(base)["enabled"] is True
 
 
-def test_animated_production_gate_rejects_metrics_without_ypp_approval():
+def test_animated_production_is_not_gated_by_ypp_approval():
     from app.animation.comedy_series import monetization_milestone_status, require_animated_production_milestones
     env = {
         "YOUTUBE_MONETIZATION_SUBSCRIBERS": "1200",
@@ -572,9 +572,9 @@ def test_animated_production_gate_rejects_metrics_without_ypp_approval():
     }
     status = monetization_milestone_status(env)
     assert status["checks"]["ad_revenue_thresholds_met"] is True
-    assert status["enabled"] is False
-    with pytest.raises(RuntimeError, match="ypp_ad_revenue_approved"):
-        require_animated_production_milestones(env)
+    assert status["enabled"] is True
+    assert status["production_gate"] == "disabled"
+    assert require_animated_production_milestones(env)["enabled"] is True
 
 
 def test_animated_production_gate_supports_shorts_or_watch_hour_route():
@@ -589,7 +589,7 @@ def test_animated_production_gate_supports_shorts_or_watch_hour_route():
     assert monetization_milestone_status(shorts)["enabled"] is True
 
 
-def test_animated_production_gate_fails_closed_on_malformed_metrics():
+def test_malformed_ypp_metrics_are_informational_not_a_production_gate():
     from app.animation.comedy_series import monetization_milestone_status
     env = {
         "YOUTUBE_MONETIZATION_SUBSCRIBERS": "many",
@@ -599,7 +599,9 @@ def test_animated_production_gate_fails_closed_on_malformed_metrics():
         "YOUTUBE_SHORTS_ADS_MODULE_ACCEPTED": "1",
         "YOUTUBE_MONETIZATION_EVIDENCE": "Earn tab",
     }
-    assert monetization_milestone_status(env)["enabled"] is False
+    status = monetization_milestone_status(env)
+    assert status["enabled"] is True
+    assert status["checks"]["ad_revenue_thresholds_met"] is False
 
 
 def test_every_character_is_configured_for_a_sealed_mask():

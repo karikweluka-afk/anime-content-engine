@@ -181,7 +181,7 @@ def test_full_2d_character_animation_bypasses_per_shot_image_generation(tmp_path
     assert Path(result["animation_manifest_path"]).is_file()
     render_job = engine.queue.get(result["render_job_id"])
     assert render_job["type"] == "render_animation"
-    assert render_job["compute_class"] == "heavy"
+    assert render_job["compute_class"] == "gpu"
     assert render_job["payload"]["animation_contract"] == result["animation_contract"]
     with database.connect() as conn:
         rows = conn.execute("select provider_id,remaining from provider_capacity order by provider_id").fetchall()

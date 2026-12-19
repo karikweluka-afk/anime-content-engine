@@ -536,7 +536,8 @@ class Workflow:
         lyrics = "" if procedural_primary else await self.music.generate_lyrics(profile,self.router,duration=duration,content_id=cid)
         with connect() as conn:
             conn.execute("UPDATE content_items SET metadata_json=?,updated_at=datetime('now') WHERE id=?",(json.dumps({**meta,"lyrics":lyrics},sort_keys=True),cid))
-        result=await self.music.create_song(profile,lyrics=lyrics,title=item["title"],duration=duration,content_id=cid)
+        original_work = profile.anime.strip().casefold() == "systema ultimum"
+        result=await self.music.create_song(profile,lyrics=lyrics,title=item["title"],duration=duration,content_id=cid,original_work=original_work)
         thumbnail_prompt = (
             f"Create distinct original symbolic album artwork exploring themes associated with {profile.character} from {profile.anime}; "
             f"aesthetic: {profile.aesthetic}. Do not depict the named character, copy any costume, face, logo, emblem, recognizable scene, "
@@ -557,11 +558,16 @@ class Workflow:
         qa=self.music.engine.validate(video["video_path"],min_seconds=max(30,int(os.getenv("MUSIC_MIN_SECONDS","60"))))
         if not qa["ok"]:
             exc=RuntimeError("Long-form music QA failed: "+"; ".join(qa["errors"])); exc.retryable=False; raise exc
+        rights_cleared = bool(original_work and video.get("rights_cleared"))
         with connect() as conn:
             meta.update({"lyrics":lyrics,"music_result":result,"music_mode":"instrumental_procedural" if procedural_primary else "provider_generated","genre":music_genres[0],"genres":music_genres,"tags":profile.tags,"thumbnail":image,"video":video,
-                         "copyright_status":"unverified","copyright_scan_status":"requires_review","third_party_content":True,"third_party_rights_cleared":False,
+                         "original_work":rights_cleared,
+                         "copyright_status":"original" if rights_cleared else "unverified",
+                         "copyright_scan_status":"not_needed_original" if rights_cleared else "requires_review",
+                         "third_party_content":not rights_cleared,"third_party_rights_cleared":False,
                          "policy_status":"pass","audience_classification":"not_made_for_kids","spam_risk":False,"deceptive_risk":False,"human_review_required":True,
-                         "ai_disclosure_required":False})
+                         "ai_generated_media":True,"contains_synthetic_media":True,
+                         "ai_disclosure_required":True,"ai_disclosure_status":"pending"})
             conn.execute("UPDATE content_items SET status='ready_to_publish',metadata_json=?,updated_at=datetime('now') WHERE id=?",(json.dumps(meta,sort_keys=True),cid))
         # Rights review must approve the release before a publish job exists.
         return {"content_id":cid,"video_path":video["video_path"],"duration_seconds":video["duration_seconds"]}

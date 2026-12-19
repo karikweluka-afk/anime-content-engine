@@ -293,17 +293,17 @@ def test_remote_animation_artifact_transfer_and_completion_enqueue_finalizer(tmp
     job_id = q.enqueue(
         "render_animation",
         {"content_id": content_id, "animation_contract": contract},
-        compute_class="heavy",
+        compute_class="gpu",
     )
     from app.main import app
     with TestClient(app) as client:
         headers = {"X-API-Key": "animation-secret"}
         registered = client.post("/workers/register", headers=headers, json={
             "node_id": "animation-node", "cpu": 4, "memory_gb": 16,
-            "classes": ["heavy"], "max_heavy_jobs": 1,
+            "classes": ["gpu"], "max_heavy_jobs": 1,
         })
         assert registered.status_code == 200
-        job = q.claim(worker_id="animation-node", compute_classes=("heavy",))
+        job = q.claim(worker_id="animation-node", compute_classes=("gpu",))
         assert job["id"] == job_id
         download = client.get(
             f"/workers/artifact/{job_id}/{scenes_name}",
@@ -328,7 +328,7 @@ def test_remote_animation_artifact_transfer_and_completion_enqueue_finalizer(tmp
                 "artifact": "final.mp4",
                 "output_sha256": hashlib.sha256(video).hexdigest(),
                 "size_bytes": len(video),
-                "render_mode": "rigged_2d",
+                "render_mode": "rigged_2d_cuda",
             },
         })
         assert completed.status_code == 200

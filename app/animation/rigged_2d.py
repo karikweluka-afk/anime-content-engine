@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw, ImageFont
 ALLOWED_ACTIONS = {"idle", "talk", "walk", "run", "attack", "cast", "hit", "victory", "point", "fall"}
 ALLOWED_BACKGROUNDS = {"castle", "cathedral", "dungeon", "treasury", "battlefield", "crypt", "village", "forge", "war_factory", "siege_engine"}
 CHARACTERS = {
-    "ruin": "undead", "morrow": "undead", "vex": "undead",
+    "ruin": "undead", "morrow": "undead", "vex": "undead", "ashen warden": "undead",
     "radiant champion": "knight", "holy knight": "knight", "grand inquisitor": "knight",
     "saint aurelia": "maiden", "holy maiden": "maiden",
     "princess": "princess", "divine administrator": "knight",

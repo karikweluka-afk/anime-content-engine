@@ -154,11 +154,29 @@ def test_tampered_animation_scene_manifest_is_rejected(tmp_path: Path):
         verify_animation_inputs(contract, inputs)
 
 
-def test_remote_animation_handler_renders_and_uploads_verified_mp4(tmp_path: Path):
+def test_remote_animation_handler_renders_and_uploads_verified_mp4(tmp_path: Path, monkeypatch):
     import asyncio
     import subprocess
     from app.production.animation_job import stage_animation_render_inputs
     from scripts.render_worker import build_animation_handler
+    from app.animation import gpu_2d
+
+    class FakeGPU2DRenderer:
+        def __init__(self, **kwargs):
+            self.width = kwargs["width"]
+            self.height = kwargs["height"]
+            self.fps = kwargs["fps"]
+
+        def render(self, *, scenes, audio, output, target_seconds, subtitle_path=None):
+            subprocess.run([
+                "ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                f"color=c=black:s={self.width}x{self.height}:r={self.fps}:d={target_seconds}",
+                "-i", str(audio), "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", str(output),
+            ], check=True, capture_output=True)
+            return output
+
+    monkeypatch.setattr(gpu_2d, "GPU2DRenderer", FakeGPU2DRenderer)
 
     audio = tmp_path / "voice.wav"
     subprocess.run([
@@ -208,7 +226,7 @@ def test_remote_animation_handler_renders_and_uploads_verified_mp4(tmp_path: Pat
         },
     }
     result = asyncio.run(handler(job))
-    assert result["render_mode"] == "rigged_2d"
+    assert result["render_mode"] == "rigged_2d_cuda"
     assert result["artifact"] == "final.mp4"
     assert result["size_bytes"] == len(agent.uploaded)
     assert len(agent.uploaded) > 1024

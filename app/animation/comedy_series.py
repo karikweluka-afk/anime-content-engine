@@ -53,7 +53,8 @@ def monetization_milestone_status(environ=None):
         "evidence_reference_present": bool(evidence),
     }
     return {
-        "enabled": all(checks.values()), "checks": checks,
+        # Monetization is informational only; production is not gated on YPP.
+        "enabled": True, "production_gate": "disabled", "checks": checks,
         "metrics": {"subscribers": subscribers, "qualified_watch_hours_365d": watch_hours,
                     "qualified_shorts_views_90d": shorts_views},
         "evidence_reference": evidence or None,
@@ -65,11 +66,8 @@ def monetization_milestone_status(environ=None):
 
 
 def require_animated_production_milestones(environ=None):
-    status = monetization_milestone_status(environ)
-    if not status["enabled"]:
-        missing = [name for name, passed in status["checks"].items() if not passed]
-        raise RuntimeError("Animated production blocked until YouTube ad-revenue milestones are verified: " + ", ".join(missing))
-    return status
+    """Compatibility shim: monetization milestones never block production."""
+    return monetization_milestone_status(environ)
 
 
 

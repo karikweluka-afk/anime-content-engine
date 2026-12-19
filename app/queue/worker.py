@@ -124,7 +124,7 @@ class Worker:
         checks = status["checks"]
         missing = [name.replace("_", " ") for name, passed in checks.items() if not passed]
         lines = [
-            f"Production gate: {'SATISFIED' if status['enabled'] else 'BLOCKED'}",
+            "Production gate: DISABLED (monetization is informational only)",
             f"Subscribers: {metrics['subscribers']:,} / {thresholds['subscribers']:,}",
             f"Qualified public watch hours (365 days): {metrics['qualified_watch_hours_365d']:,} / {thresholds['qualified_watch_hours_365d']:,}",
             f"Qualified Shorts views (90 days): {metrics['qualified_shorts_views_90d']:,} / {thresholds['qualified_shorts_views_90d']:,}",
@@ -135,7 +135,6 @@ class Worker:
         ]
         if missing:
             lines.append("Outstanding requirements: " + ", ".join(missing))
-            lines.append("Animated production remains blocked.")
         else:
             lines.append("Milestones are satisfied, but production remains opt-in: ANIMATED_SHORTS_ENABLED=1 is still required.")
             lines.append("Human rights, copyright, policy and editorial review remain mandatory.")
