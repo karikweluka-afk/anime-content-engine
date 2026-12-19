@@ -168,8 +168,11 @@ def stage_render_inputs(
     inputs = content_root / "inputs"
     inputs.mkdir(parents=True, exist_ok=True)
 
-    audio_name = "audio" + audio.suffix.lower()
-    visual_names = tuple(f"visual-{index:02d}" + p.suffix.lower() for index, p in enumerate(visuals))
+    audio_name = "audio-" + sha256_file(audio)[:16] + audio.suffix.lower()
+    visual_names = tuple(
+        f"visual-{index:02d}-" + sha256_file(p)[:16] + p.suffix.lower()
+        for index, p in enumerate(visuals)
+    )
     staged = [(audio, inputs / audio_name), *zip(visuals, (inputs / n for n in visual_names))]
     for source, destination in staged:
         if destination.exists():
