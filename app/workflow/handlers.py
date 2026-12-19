@@ -309,7 +309,7 @@ class Workflow:
                 "SELECT id FROM content_items WHERE status='ready_to_publish' ORDER BY updated_at"
             ).fetchall()
             assets = conn.execute(
-                "SELECT asset_type,uri,metadata_json FROM assets WHERE asset_type='video'"
+                "SELECT asset_type,uri,metadata_json FROM assets WHERE asset_type='video' ORDER BY created_at DESC"
             ).fetchall()
             publications = conn.execute(
                 "SELECT content_item_id,status FROM publications WHERE platform='youtube'"
