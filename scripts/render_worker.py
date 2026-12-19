@@ -19,7 +19,6 @@ if str(PROJECT_ROOT) not in sys.path:
 from app.infrastructure.remote_worker import RemoteWorkerAgent
 from app.production.qa import validate_artifact
 from app.production.render import FFmpegRenderer
-from app.animation.rigged_2d import Rigged2DRenderer
 from app.production.animation_job import AnimationJobContract, verify_animation_inputs
 from app.production.render_job import (
     RenderJobContract,
@@ -107,7 +106,8 @@ def build_animation_handler(agent: RemoteWorkerAgent):
             raise ValueError("Animation scene manifest must contain a non-empty array")
 
         output = job_root / contract.output_name
-        renderer = Rigged2DRenderer(
+        from app.animation.gpu_2d import GPU2DRenderer
+        renderer = GPU2DRenderer(
             width=contract.width, height=contract.height, fps=contract.fps,
             max_scenes=12,
         )
@@ -127,7 +127,7 @@ def build_animation_handler(agent: RemoteWorkerAgent):
             "output_sha256": output_sha256,
             "size_bytes": output.stat().st_size,
             "contract_schema_version": contract.schema_version,
-            "render_mode": "rigged_2d",
+            "render_mode": "rigged_2d_cuda",
         }
     return render_animation
 
@@ -136,18 +136,27 @@ async def main() -> None:
     # This setting is process-local: it isolates the animation worker from
     # ACE-Step's separately launched GPU-0 process. On dual-T4 Kaggle, set
     # ACE_ANIMATION_CUDA_DEVICE=1 and ACE_ANIMATION_VIDEO_CODEC=h264_nvenc.
-    animation_gpu = os.getenv("ACE_ANIMATION_CUDA_DEVICE")
-    if animation_gpu is not None:
-        os.environ["CUDA_VISIBLE_DEVICES"] = animation_gpu
+    animation_gpu = os.getenv("ACE_ANIMATION_CUDA_DEVICE", "1").strip()
+    if not animation_gpu.isdigit():
+        raise SystemExit("ACE_ANIMATION_CUDA_DEVICE must be a physical GPU index (1 on dual-T4 Kaggle).")
+    os.environ["CUDA_VISIBLE_DEVICES"] = animation_gpu
+    try:
+        import torch
+    except ImportError as exc:
+        raise SystemExit("GPU worker requires CUDA-enabled PyTorch.") from exc
+    if not torch.cuda.is_available() or torch.cuda.device_count() < 1:
+        raise SystemExit("GPU worker refused to start: selected CUDA GPU unavailable.")
+    if os.getenv("ACE_ANIMATION_VIDEO_CODEC", "h264_nvenc").lower() != "h264_nvenc":
+        raise SystemExit("GPU worker requires h264_nvenc; CPU fallback is disabled.")
     controller_url = os.environ["ACE_CONTROLLER_URL"]
     api_key = os.environ["ACE_API_KEY"]
     classes = tuple(
         item.strip()
-        for item in os.getenv("COMPUTE_CLASSES", "heavy").split(",")
+        for item in os.getenv("COMPUTE_CLASSES", "gpu").split(",")
         if item.strip()
     )
-    if "heavy" not in classes:
-        raise SystemExit("This render worker must register the heavy compute class.")
+    if "gpu" not in classes:
+        raise SystemExit("This animation worker must register the gpu compute class.")
     agent = RemoteWorkerAgent(
         controller_url,
         api_key,
