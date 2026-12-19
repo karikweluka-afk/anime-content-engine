@@ -70,9 +70,21 @@ def recover_completed_episode(content_id: str, story: dict[str, Any], episode_nu
         if isinstance(metadata.get("production"), dict) else None
     )
     render_job_id = render_job_id or (manifest.get("metadata") or {}).get("render_job_id")
+    if not render_job_id:
+        with connect() as db:
+            queued = db.execute(
+                "SELECT id FROM jobs WHERE type IN ('render_animation','render_short') "
+                "AND json_extract(payload_json,'$.content_id')=? ORDER BY created_at DESC LIMIT 1",
+                (str(content_id),),
+            ).fetchone()
+        render_job_id = queued["id"] if queued else None
     manifest_state = str(production.get("state") or "").lower()
 
-    if status in {"rendering", "assets_ready"} and manifest_state not in {"rendered", "ready_to_publish", "complete", "completed"}:
+    if (
+        status in {"rendering", "assets_ready", "planned"}
+        and manifest_state not in {"rendered", "ready_to_publish", "complete", "completed"}
+        and (manifest_state in {"assets_queued", "assets_ready", "rendering"} or render_job_id)
+    ):
         if render_job_id:
             from app.queue.queue import JobQueue
             render_job = JobQueue().get(render_job_id)
