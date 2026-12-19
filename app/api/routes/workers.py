@@ -148,7 +148,7 @@ async def complete(request: JobAck, _auth=Depends(require_api_key)):
                 raise HTTPException(status_code=409, detail="Uploaded render artifact checksum mismatch")
             finalize_payload = {
                 "content_id": content_id, "render_job_id": request.job_id,
-                "render_result": {"artifact": artifact, "output_sha256": checksum},
+                "render_result": {"artifact": artifact, "output_sha256": checksum, "size_bytes": int(result.get("size_bytes", -1))},
             }
             queue.enqueue_conn(
                 conn, "finalize_render", finalize_payload, priority=62,
