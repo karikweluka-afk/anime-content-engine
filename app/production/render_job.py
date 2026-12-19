@@ -19,6 +19,7 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _CONTENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 _ALLOWED_INPUT_SUFFIXES = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".png", ".jpg", ".jpeg", ".webp"}
 _ALLOWED_OUTPUT_SUFFIXES = {".mp4"}
+_ALLOWED_SUBTITLE_SUFFIXES = {".srt"}
 
 
 def sha256_file(path: str | Path) -> str:
@@ -58,6 +59,10 @@ class RenderJobContract:
     target_seconds: int
     audio_sha256: str
     visual_sha256: tuple[str, ...]
+    subtitle_name: str | None = None
+    subtitle_sha256: str | None = None
+    visual_durations: tuple[float, ...] = ()
+    motion: bool = True
 
     def __post_init__(self) -> None:
         _safe_content_id(self.content_id)
@@ -81,6 +86,14 @@ class RenderJobContract:
             raise ValueError("Visual checksum count does not match visual inputs")
         if any(not _SHA256.fullmatch(value) for value in self.visual_sha256):
             raise ValueError("Invalid visual checksum")
+        if (self.subtitle_name is None) != (self.subtitle_sha256 is None):
+            raise ValueError("Subtitle filename and checksum must be supplied together")
+        if self.subtitle_name is not None:
+            _safe_filename(self.subtitle_name, suffixes=_ALLOWED_SUBTITLE_SUFFIXES)
+            if not _SHA256.fullmatch(self.subtitle_sha256):
+                raise ValueError("Invalid subtitle checksum")
+        if self.visual_durations and (len(self.visual_durations) != len(self.visual_names) or any(float(x) <= 0 for x in self.visual_durations)):
+            raise ValueError("Visual durations must be positive and match visual inputs")
 
     def to_payload(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -95,11 +108,12 @@ class RenderJobContract:
         expected = {
             "schema_version", "content_id", "audio_name", "visual_names",
             "output_name", "width", "height", "fps", "target_seconds",
-            "audio_sha256", "visual_sha256",
+            "audio_sha256", "visual_sha256", "subtitle_name", "subtitle_sha256",
+            "visual_durations", "motion",
         }
         if set(payload) != expected:
             raise ValueError("Render contract has missing or unexpected fields")
-        if not isinstance(payload["visual_names"], list) or not isinstance(payload["visual_sha256"], list):
+        if not isinstance(payload["visual_names"], list) or not isinstance(payload["visual_sha256"], list) or not isinstance(payload["visual_durations"], list):
             raise ValueError("Render input names and checksums must be arrays")
         return cls(
             schema_version=int(payload["schema_version"]),
@@ -111,6 +125,10 @@ class RenderJobContract:
             fps=int(payload["fps"]), target_seconds=int(payload["target_seconds"]),
             audio_sha256=str(payload["audio_sha256"]),
             visual_sha256=tuple(str(x) for x in payload["visual_sha256"]),
+            subtitle_name=str(payload["subtitle_name"]) if payload["subtitle_name"] is not None else None,
+            subtitle_sha256=str(payload["subtitle_sha256"]) if payload["subtitle_sha256"] is not None else None,
+            visual_durations=tuple(float(x) for x in payload["visual_durations"]),
+            motion=bool(payload["motion"]),
         )
 
 
@@ -124,6 +142,9 @@ def stage_render_inputs(
     width: int = 1080,
     height: int = 1920,
     fps: int = 30,
+    subtitle_path: str | Path | None = None,
+    visual_durations: list[float] | tuple[float, ...] = (),
+    motion: bool = True,
 ) -> tuple[RenderJobContract, Path]:
     """Copy inputs into a content-scoped staging directory using stable names."""
     cid = _safe_content_id(content_id)
@@ -165,12 +186,28 @@ def stage_render_inputs(
             finally:
                 temporary.unlink(missing_ok=True)
 
+    subtitle_name = None
+    subtitle_sha256 = None
+    if subtitle_path is not None:
+        subtitle = Path(subtitle_path).resolve(strict=True)
+        if not subtitle.is_file() or subtitle.suffix.lower() != ".srt":
+            raise ValueError("Subtitle input must be an existing .srt file")
+        subtitle_name = "captions.srt"
+        subtitle_target = inputs / subtitle_name
+        if not subtitle_target.exists():
+            shutil.copyfile(subtitle, subtitle_target)
+        elif sha256_file(subtitle_target) != sha256_file(subtitle):
+            raise FileExistsError("Staged subtitle already exists with different content")
+        subtitle_sha256 = sha256_file(subtitle_target)
+
     contract = RenderJobContract(
         schema_version=1, content_id=cid, audio_name=audio_name,
         visual_names=visual_names, output_name="final.mp4",
         width=int(width), height=int(height), fps=int(fps),
         target_seconds=int(target_seconds), audio_sha256=sha256_file(inputs / audio_name),
         visual_sha256=tuple(sha256_file(inputs / name) for name in visual_names),
+        subtitle_name=subtitle_name, subtitle_sha256=subtitle_sha256,
+        visual_durations=tuple(float(x) for x in visual_durations), motion=bool(motion),
     )
     return contract, inputs
 
