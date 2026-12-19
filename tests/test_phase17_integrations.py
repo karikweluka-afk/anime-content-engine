@@ -205,34 +205,34 @@ async def test_durable_workflow_chains_release_to_publish(tmp_path, monkeypatch)
         "publish_youtube": workflow.publish_youtube,
     }
     for _ in range(10):
-        job = q.claim(300)
+        # The controller's local worker is restricted to light jobs. Heavy
+        # rendering is claimed only by a registered remote compute node.
+        job = q.claim(300, compute_classes=("light",))
         if not job:
             break
         await handlers[job["type"]](job)
         q.complete(job["id"])
 
-    # The production pipeline must stop at human review. Only an explicit
-    # approval creates the YouTube publication job.
-    from app.api.routes.review import ReviewDecision, decide_review
-    await decide_review(
-        ids[0],
-        ReviewDecision(
-            decision="approve",
-            reviewer="integration-test",
-            rights_status="original",
-            rights_evidence="The test fixture contains original commentary and synthetic media only.",
-            audience_classification="not_made_for_kids",
-            ai_disclosed=True,
-        ),
-        _auth=None,
-    )
-    publish_job = q.claim(300)
-    assert publish_job and publish_job["type"] == "publish_youtube"
-    await handlers["publish_youtube"](publish_job)
-    q.complete(publish_job["id"])
+    from app.database.database import connect
+    with connect() as conn:
+        item = conn.execute(
+            "SELECT status FROM content_items WHERE id=?", (ids[0],)
+        ).fetchone()
+        render = conn.execute(
+            "SELECT status,compute_class FROM jobs WHERE type='render_short' "
+            "AND json_extract(payload_json,'$.content_id')=? ORDER BY created_at DESC LIMIT 1",
+            (ids[0],),
+        ).fetchone()
+        publication = conn.execute(
+            "SELECT 1 FROM jobs WHERE type='publish_youtube' "
+            "AND json_extract(payload_json,'$.content_id')=?", (ids[0],)
+        ).fetchone()
+    assert item["status"] == "rendering"
+    assert render and render["status"] == "pending" and render["compute_class"] == "heavy"
+    assert publication is None
 
-    with __import__("app.database.database", fromlist=["connect"]).connect() as conn:
-        row = conn.execute("select status from content_items where id=?", (ids[0],)).fetchone()
-        assert row["status"] == "published"
-        pub = conn.execute("select external_id,status from publications where content_item_id=?", (ids[0],)).fetchone()
-        assert pub["external_id"] == "vid123" and pub["status"] == "published"
+    # Human approval endpoints are deliberately not part of the release path.
+    from fastapi.testclient import TestClient
+    from app.main import app
+    with TestClient(app) as client:
+        assert client.get("/review/pending").status_code == 404
