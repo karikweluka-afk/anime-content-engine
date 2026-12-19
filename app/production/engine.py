@@ -75,7 +75,7 @@ class ProductionEngine:
         if render_result.get("artifact") != contract.output_name:
             raise RuntimeError("Render output name does not match the immutable contract")
         output = render_output_path(
-            self.artifact_root / str(content_id) / "renders",
+            self.artifact_root,
             content_id,
             render_job_id,
             contract.output_name,
