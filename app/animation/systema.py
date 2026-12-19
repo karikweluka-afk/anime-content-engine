@@ -76,6 +76,11 @@ def initial_story():
     }
 
 
+def season_complete(story):
+    return (story.get("series_title") == "SYSTEMA ULTIMUM"
+            and int((story.get("continuity") or {}).get("episode_number", 0)) >= 36)
+
+
 def episode_prompt(story):
     number = int(story.get("continuity", {}).get("episode_number", 0)) + 1
     chapters = story.get("chapters") or []

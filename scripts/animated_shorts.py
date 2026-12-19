@@ -36,6 +36,9 @@ async def _generate_one_locked(base_router=None):
     budget = AnimationBudget()
     snapshot = budget.snapshot()
     story = load_story()
+    from app.animation.systema import season_complete
+    if season_complete(story):
+        return {"status": "season_complete"}
     episode_number = int(story["continuity"].get("episode_number", 0)) + 1
     prefix = "systema-ultimum" if story.get("series_title") == "SYSTEMA ULTIMUM" else "animated-comedy"
     content_id = f"{prefix}-{episode_number:05d}"

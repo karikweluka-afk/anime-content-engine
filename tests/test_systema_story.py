@@ -4,10 +4,17 @@ import unittest
 from pathlib import Path
 
 from app.animation.comedy_series import episode_prompt, load_story, score_episode
-from app.animation.systema import initial_story
+from app.animation.systema import initial_story, season_complete
 
 
 class SystemaStoryTests(unittest.TestCase):
+    def test_completed_season_stops_scheduling(self):
+        story = initial_story()
+        self.assertFalse(season_complete(story))
+        story["continuity"]["episode_number"] = 36
+        self.assertTrue(season_complete(story))
+        story["series_title"] = "DEAD SERVER"
+        self.assertFalse(season_complete(story))
     def test_new_story_is_separate_and_existing_file_is_preserved(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "systema_ultimum_story.json"

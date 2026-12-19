@@ -374,7 +374,10 @@ class Workflow:
         """Queue at most one episode per UTC day when the feature is enabled."""
         if os.getenv("ANIMATED_SHORTS_ENABLED", "0") != "1":
             return {"status": "disabled"}
-        from app.animation.comedy_series import AnimationBudget
+        from app.animation.comedy_series import AnimationBudget, load_story
+        from app.animation.systema import season_complete
+        if season_complete(load_story()):
+            return {"status": "season_complete"}
         snapshot = AnimationBudget().snapshot()
         from app.queue.queue import JobQueue
         day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -1060,3 +1063,4 @@ class Workflow:
         with connect() as conn:
             conn.execute("UPDATE content_items SET status='published',updated_at=datetime('now') WHERE id=?", (content_id,))
         return result
+
