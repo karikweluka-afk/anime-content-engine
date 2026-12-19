@@ -90,6 +90,71 @@ class Worker:
         await self._notify("config_changed", "Runtime configuration changed",
                            "Changed settings/files: " + ", ".join(changed))
 
+    async def notify_monetization_milestones(self):
+        """Email a concise snapshot when operator-attested YouTube milestones change.
+
+        The snapshot is committed only after the notification adapter accepts the
+        message, so disabled or temporarily unavailable SMTP does not consume an
+        update that should be delivered on the next worker start.
+        """
+        import json
+        from app.animation.comedy_series import monetization_milestone_status
+        from app.database.database import connect
+
+        status = monetization_milestone_status()
+        snapshot = {
+            "enabled": bool(status["enabled"]),
+            "checks": status["checks"],
+            "metrics": status["metrics"],
+        }
+        encoded = json.dumps(snapshot, sort_keys=True)
+        with connect() as conn:
+            row = conn.execute(
+                "SELECT state_json FROM monitor_state WHERE adapter_id='monetization-milestones'"
+            ).fetchone()
+            try:
+                previous = json.loads(row["state_json"]) if row else None
+            except (TypeError, ValueError):
+                previous = None
+        if previous == snapshot:
+            return False
+
+        metrics = status["metrics"]
+        thresholds = status["thresholds"]
+        checks = status["checks"]
+        missing = [name.replace("_", " ") for name, passed in checks.items() if not passed]
+        lines = [
+            "Production gate: DISABLED (monetization is informational only)",
+            f"Subscribers: {metrics['subscribers']:,} / {thresholds['subscribers']:,}",
+            f"Qualified public watch hours (365 days): {metrics['qualified_watch_hours_365d']:,} / {thresholds['qualified_watch_hours_365d']:,}",
+            f"Qualified Shorts views (90 days): {metrics['qualified_shorts_views_90d']:,} / {thresholds['qualified_shorts_views_90d']:,}",
+            f"Ad-revenue YPP approval: {'yes' if checks['ypp_ad_revenue_approved'] else 'no'}",
+            f"Shorts ads module accepted: {'yes' if checks['shorts_ads_module_accepted'] else 'no'}",
+            f"Approval evidence reference supplied: {'yes' if checks['evidence_reference_present'] else 'no'}",
+            "Metrics/approval are operator-attested from YouTube Studio; the application does not independently verify them.",
+        ]
+        if missing:
+            lines.append("Outstanding requirements: " + ", ".join(missing))
+        else:
+            lines.append("Milestones are satisfied, but production remains opt-in: ANIMATED_SHORTS_ENABLED=1 is still required.")
+            lines.append("Human rights, copyright, policy and editorial review remain mandatory.")
+        sent = await self._notify(
+            "monetization_milestone_changed",
+            "YouTube monetization milestone update",
+            "\n".join(lines),
+        )
+        if not sent:
+            return False
+        with connect() as conn:
+            conn.execute(
+                """INSERT INTO monitor_state(adapter_id,state_json,updated_at)
+                   VALUES(?,?,datetime('now'))
+                   ON CONFLICT(adapter_id) DO UPDATE SET
+                   state_json=excluded.state_json,updated_at=excluded.updated_at""",
+                ("monetization-milestones", encoded),
+            )
+        return True
+
     async def _notify(self, event, subject, details):
         if self.notifier is None:
             return False
