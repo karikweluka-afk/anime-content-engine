@@ -134,11 +134,21 @@ async def complete(request: JobAck, _auth=Depends(require_api_key)):
             if artifact != contract.get("output_name") or not isinstance(checksum, str) or len(checksum) != 64:
                 conn.execute("ROLLBACK")
                 raise HTTPException(status_code=422, detail="Render completion metadata is invalid")
+            try:
+                reported_size = int(result.get("size_bytes", -1))
+            except (TypeError, ValueError):
+                reported_size = -1
+            if reported_size <= 0:
+                conn.execute("ROLLBACK")
+                raise HTTPException(status_code=422, detail="Render completion size is invalid")
             artifact_root = Path(os.getenv("ACE_ARTIFACT_INBOX", "data/worker_artifacts")).resolve()
             artifact_path = (artifact_root / content_id / "renders" / request.job_id / artifact).resolve()
             if artifact_root not in artifact_path.parents or not artifact_path.is_file():
                 conn.execute("ROLLBACK")
                 raise HTTPException(status_code=409, detail="Uploaded render artifact is missing")
+            if artifact_path.stat().st_size != reported_size:
+                conn.execute("ROLLBACK")
+                raise HTTPException(status_code=409, detail="Uploaded render artifact size mismatch")
             import hashlib
             digest = hashlib.sha256()
             with artifact_path.open("rb") as stream:
