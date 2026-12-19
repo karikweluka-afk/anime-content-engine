@@ -122,16 +122,24 @@ class ProductionEngine:
         # The render proves media integrity, not commercial rights or platform
         # compliance. Those remain explicitly unverified until automated
         # evidence-producing checks pass.
+        audio_provider_id = manifest.metadata.get("audio_provider_id", "unknown")
+        visual_provider_ids = list(manifest.metadata.get("visual_provider_ids") or [])
+        third_party_content = (
+            audio_provider_id != "espeak-local"
+            or any(provider_id != "procedural-art" for provider_id in visual_provider_ids)
+        )
+        rights_cleared = not third_party_content
         self.assets.register(
-            "video", output, license_status="requires_review",
+            "video", output,
+            license_status="commercial_ok" if rights_cleared else "requires_review",
             metadata={
                 "content_id": content_id,
                 "render_job_id": render_job_id,
                 "sha256": digest,
-                "rights_cleared": False,
-                "third_party_content": True,
-                "third_party_rights_cleared": False,
-                "rights_basis": "render_integrity_only_rights_not_verified",
+                "rights_cleared": rights_cleared,
+                "third_party_content": third_party_content,
+                "third_party_rights_cleared": rights_cleared,
+                "rights_basis": "original_local_assets" if rights_cleared else "provider_rights_not_independently_verified",
             },
         )
         with database.connect() as conn:
@@ -146,8 +154,8 @@ class ProductionEngine:
                 "audience_classification": "unknown",
                 "audience_classification_status": "requires_review",
                 "safety_scan_status": "requires_review",
-                "ai_generated_media": True,
-                "ai_disclosure_required": True,
+                "ai_generated_media": manifest.metadata.get("ai_generated_media") is True,
+                "ai_disclosure_required": manifest.metadata.get("ai_generated_media") is True,
                 "ai_disclosure_status": "requires_review",
                 "contains_synthetic_media": True,
                 "human_review_required": False,
@@ -289,6 +297,10 @@ class ProductionEngine:
                 "render_mode": "still_art_motion",
                 "render_contract": contract.to_payload(),
                 "render_inputs_dir": str(staged_inputs),
+                "audio_provider_id": audio.get("provider_id", "unknown"),
+                "visual_provider_ids": sorted(set(visual_provider_ids)),
+                "ai_generated_media": True,
+                "script_generated_by_ai": True,
             })
             manifest.state = ProductionState.RENDERING.value
             self._save_manifest(manifest)
