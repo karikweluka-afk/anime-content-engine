@@ -24,7 +24,7 @@ class Worker:
         self.stale_minutes = max(1, int(stale_minutes))
         import os, socket
         self.worker_id = worker_id or f'{socket.gethostname()}-{os.getpid()}'
-        self.compute_classes = tuple(compute_classes or ('light','heavy','music','gpu'))
+        self.compute_classes = tuple(compute_classes or ('light',))
         self._last_recovery = 0
         self._node_registered = False
         if notifier is None:
