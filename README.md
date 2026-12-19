@@ -11,15 +11,9 @@ The current system direction is **SYSTEMA ULTIMUM** with Oracle as the persisten
 
 Publishing target is fully automatic after automated rights, copyright, platform-policy, audience, synthetic-media disclosure, integrity and quality checks pass. No manual approval workflow is intended. A failed or inconclusive automated check holds the item and prevents upload. Do not interpret this target as proof that the current code has already completed the migration; see the architecture document's implementation gaps.
 
-## DEAD SERVER — full 2D character animation
+## Legacy animation documentation
 
-The Anime Villain original series now has a separate rigged 2D character-animation path. It uses reusable articulated undead, holy knight, holy maiden and princess puppets, with animated movement, combat poses, weapons, magic effects, scene backgrounds, speech panels, narration and timed subtitles. The local renderer uses Pillow and FFmpeg and bypasses per-shot hosted image generation.
-
-See [the rigged 2D animation design](docs/rigged-2d-animation.md) and [the DEAD SERVER creative bible](docs/dead-server-creative-bible.md).
-
-The 2D cutout approach is selected over 3D for the first production season because the recurring cast and locations can be reused with lower asset-creation and cloud-rendering costs. It is actual articulated character animation, but deliberately not represented as studio hand-drawn frame-by-frame anime. A dedicated art pass is still required to replace the initial procedural vector-like character parts with refined production assets.
-
-Remote free text providers require explicit provider-specific confirmation and are capped by an application-level UTC daily request limit. Unknown provider timeouts retain their quota reservation. Paid generation remains blocked. Payout entries are manual operator attestations with evidence references; the application does not independently verify platform payments. All generated episodes remain in human review and animated Shorts remain opt-in.
+The earlier DEAD SERVER / rigged-2D design documents describe a superseded creative direction and an earlier local animation implementation. They are retained as historical records, not as the current production specification. The current series, hardware allocation, distributed execution model and automatic-publishing policy are defined in [the current production architecture](docs/current-production-architecture.md).
 
 ## Phase 16 — deterministic production pipeline
 
