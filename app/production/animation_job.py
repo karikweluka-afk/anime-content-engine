@@ -79,11 +79,14 @@ def stage_animation_render_inputs(
     if not isinstance(scenes, (list, tuple)) or not 1 <= len(scenes) <= 12:
         raise ValueError("Animation must contain 1-12 scenes")
     from app.animation.rigged_2d import normalize_scene
-    normalized = [normalize_scene(scene) for scene in scenes]
+    # Validate at staging, but retain the source scene objects. The worker's
+    # Rigged2DRenderer normalizes once when rendering; serializing normalized
+    # scenes here would cause a second normalization to discard their rigs.
+    [normalize_scene(scene) for scene in scenes]
     audio = Path(audio_path).resolve(strict=True)
     if not audio.is_file() or audio.suffix.lower() not in {".wav", ".mp3", ".m4a", ".aac", ".flac"}:
         raise ValueError("Animation audio input is missing or unsupported")
-    scene_bytes = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    scene_bytes = json.dumps(list(scenes), ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     root_path = Path(root).resolve()
     root_path.mkdir(parents=True, exist_ok=True)
     content_root = (root_path / cid).resolve()
