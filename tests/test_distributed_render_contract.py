@@ -84,3 +84,68 @@ def test_tampered_staged_input_is_rejected(tmp_path: Path):
     (inputs / contract.visual_names[0]).write_bytes(b"tampered")
     with pytest.raises(RuntimeError, match="checksum"):
         verify_render_inputs(contract, inputs)
+
+
+def test_animation_contract_stages_scene_manifest_and_verifies_checksums(tmp_path: Path):
+    from app.production.animation_job import (
+        AnimationJobContract, stage_animation_render_inputs, verify_animation_inputs,
+    )
+    audio = tmp_path / "voice.wav"
+    audio.write_bytes(b"animation-audio")
+    scenes = [{
+        "action": "Ruin attacks the champion",
+        "dialogue": "Your sacred invoice is overdue.",
+        "animation": {
+            "background": "cathedral",
+            "characters": [
+                {"name": "Ruin", "action": "attack", "position": "left"},
+                {"name": "Radiant Champion", "action": "hit", "position": "right"},
+            ],
+            "effects": ["necromancy", "holy"],
+            "duration_seconds": 6,
+        },
+    }]
+    subtitles = tmp_path / "captions.srt"
+    subtitles.write_text("1\\n00:00:00,000 --> 00:00:02,000\\nThe siege begins.\\n", encoding="utf-8")
+    contract, inputs = stage_animation_render_inputs(
+        "episode-animation", audio, scenes, root=tmp_path / "inbox",
+        target_seconds=6, width=320, height=568, fps=6, subtitle_path=subtitles,
+    )
+    restored = AnimationJobContract.from_payload(contract.to_payload())
+    staged_audio, staged_scenes, staged_subtitles = verify_animation_inputs(restored, inputs)
+    assert staged_audio.read_bytes() == audio.read_bytes()
+    assert staged_scenes.is_file() and staged_subtitles.is_file()
+    assert restored.content_id == "episode-animation"
+    assert restored.output_name == "final.mp4"
+
+
+def test_animation_contract_rejects_scene_manifest_path_traversal():
+    from app.production.animation_job import AnimationJobContract
+    payload = {
+        "schema_version": 1, "content_id": "episode-animation",
+        "audio_name": "audio.wav", "scenes_name": "../scenes.json",
+        "output_name": "final.mp4", "width": 720, "height": 1280,
+        "fps": 24, "target_seconds": 50,
+        "audio_sha256": "a" * 64, "scenes_sha256": "b" * 64,
+        "subtitle_name": None, "subtitle_sha256": None,
+    }
+    with pytest.raises(ValueError, match="filename"):
+        AnimationJobContract.from_payload(payload)
+
+
+def test_tampered_animation_scene_manifest_is_rejected(tmp_path: Path):
+    from app.production.animation_job import stage_animation_render_inputs, verify_animation_inputs
+    audio = tmp_path / "audio.wav"
+    audio.write_bytes(b"audio")
+    scenes = [{
+        "animation": {"background": "crypt", "characters": [
+            {"name": "Ruin", "action": "idle", "position": "center"}
+        ]},
+    }]
+    contract, inputs = stage_animation_render_inputs(
+        "episode-tamper", audio, scenes, root=tmp_path / "inbox",
+        target_seconds=6, width=320, height=568, fps=6,
+    )
+    (inputs / contract.scenes_name).write_text("[]", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="scene manifest checksum"):
+        verify_animation_inputs(contract, inputs)
