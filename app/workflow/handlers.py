@@ -298,13 +298,10 @@ class Workflow:
 
 
     async def plan_animated_comedy(self, job):
-        """Queue at most one episode per UTC day; free providers do not require earnings."""
+        """Queue at most one episode per UTC day when the feature is enabled."""
         if os.getenv("ANIMATED_SHORTS_ENABLED", "0") != "1":
             return {"status": "disabled"}
-        from app.animation.comedy_series import AnimationBudget, monetization_milestone_status
-        milestones = monetization_milestone_status()
-        if not milestones["enabled"]:
-            return {"status": "blocked_monetization_milestones", "milestones": milestones}
+        from app.animation.comedy_series import AnimationBudget
         snapshot = AnimationBudget().snapshot()
         from app.queue.queue import JobQueue
         day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -317,8 +314,6 @@ class Workflow:
     async def produce_animated_comedy(self, job):
         if os.getenv("ANIMATED_SHORTS_ENABLED", "0") != "1":
             return {"status": "disabled"}
-        from app.animation.comedy_series import require_animated_production_milestones
-        require_animated_production_milestones()
         from scripts.animated_shorts import generate_one
         return await generate_one(self.router)
 
