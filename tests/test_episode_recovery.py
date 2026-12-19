@@ -39,7 +39,7 @@ def test_recovery_uses_completed_production_manifest_after_worker_crash(tmp_path
     recovered = recover_completed_episode("animated-comedy-00001", story, 1)
 
     assert recovered["recovered_existing"] is True
-    assert recovered["status"] == "review_required"
+    assert recovered["status"] == "ready_to_publish"
     assert recovered["production"]["video_path"] == str(video)
     persisted_story = json.loads(story_path.read_text(encoding="utf-8"))
     assert persisted_story["continuity"]["episode_number"] == 1
