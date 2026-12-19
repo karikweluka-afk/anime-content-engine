@@ -16,7 +16,7 @@ are checked again by the controller before a manifest or video asset is updated.
 - `render_short`: FFmpeg rendering from staged audio, still images, and subtitles.
 - `render_animation`: procedural articulated 2D character animation from a
   staged, normalized scene manifest, audio, and optional subtitles.
-- Both are `heavy` jobs. Oracle's local worker should claim only `light` jobs.
+- Both render job types are `heavy`. Oracle's local worker claims `light` workflow jobs and `music` orchestration jobs only; the music handler calls the separately hosted ACE-Step service and does not run GPU inference on Oracle. It never claims `heavy` or `gpu` render jobs.
 
 ## Dual-T4 Kaggle layout
 
