@@ -47,19 +47,18 @@ def test_end_to_end_short_production(tmp_path):
     router = _router()
     engine = ProductionEngine(router, work_dir=tmp_path)
     result = asyncio.run(engine.produce_short("content-1", text, target_seconds=6))
-    assert result["state"] == "ready_to_publish"
-    assert Path(result["audio_path"]).exists()
-    assert Path(result["subtitle_path"]).exists()
-    assert Path(result["video_path"]).exists()
-    assert result["qa"]["ok"]
-    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                            "-of", "default=noprint_wrappers=1:nokey=1", result["video_path"]],
-                           check=True, capture_output=True, text=True)
-    assert 4 <= float(probe.stdout.strip()) <= 8
-    assert engine.load_manifest("content-1")["state"] == "ready_to_publish"
+    assert result["state"] == "rendering"
+    assert Path(result["audio_path"]).is_file()
+    assert Path(result["subtitle_path"]).is_file()
+    assert result["render_job_id"]
+    render_job = engine.queue.get(result["render_job_id"])
+    assert render_job["type"] == "render_short"
+    assert render_job["status"] == "pending"
+    assert render_job["compute_class"] == "heavy"
+    assert engine.load_manifest("content-1")["state"] == "rendering"
 
 
-def test_video_asset_is_registered_and_hosted_media_remains_rights_review_required(tmp_path):
+def test_video_asset_is_not_registered_before_remote_render_finalization(tmp_path):
     text = "A concise event recap explains the reveal and why the final scene matters. " * 4
     result = asyncio.run(ProductionEngine(_router(), work_dir=tmp_path).produce_short(
         "rights-review-short", text, target_seconds=6
@@ -72,12 +71,9 @@ def test_video_asset_is_registered_and_hosted_media_remains_rights_review_requir
         row for row in rows
         if json.loads(row["metadata_json"]).get("content_id") == "rights-review-short"
     ]
-    assert len(linked) == 1
-    metadata = json.loads(linked[0]["metadata_json"])
-    assert linked[0]["license_status"] == "requires_review"
-    assert metadata["rights_cleared"] is False
-    assert Path(linked[0]["uri"]).is_file()
-    assert result["state"] == "ready_to_publish"
+    assert linked == []
+    assert result["state"] == "rendering"
+    assert result["render_job_id"]
 
 
 def test_deduplicated_asset_remains_linked_to_each_content_item(tmp_path):
@@ -124,7 +120,8 @@ def test_short_uses_multiple_distinct_scene_images_when_script_allows(tmp_path):
             "multi-scene-short", text, target_seconds=20
         )
     )
-    assert result["state"] == "ready_to_publish"
+    assert result["state"] == "rendering"
+    assert result["render_job_id"]
     assert len(result["visual_paths"]) >= 2
     assert all(Path(path).is_file() for path in result["visual_paths"])
 
@@ -169,22 +166,23 @@ def test_full_2d_character_animation_bypasses_per_shot_image_generation(tmp_path
             },
         }
     ]
-    engine = ProductionEngine(
-        router, work_dir=tmp_path,
-        animation_renderer=Rigged2DRenderer(width=320, height=568, fps=6),
-    )
+    engine = ProductionEngine(router, work_dir=tmp_path)
     result = asyncio.run(engine.produce_short(
         "rigged-animation-test",
         "Ruin the undead warlord faced the white and gold Holy Order. The paladin attacked with Divine Smite. "
         "Ruin answered with necromancy and stole the enchanted sword. The Church called the theft a sacred mission.",
         target_seconds=6, animation_scenes=scenes,
     ))
-    assert result["state"] == "ready_to_publish"
+    assert result["state"] == "rendering"
     assert result["media_provenance"]["animation_mode"] == "rigged_2d"
     assert result["media_provenance"]["character_animation"] is True
     assert result["media_provenance"]["visual_shot_count"] == 0
     assert result["visual_paths"] == []
-    assert (tmp_path / "rigged-animation-test" / "animation-scenes.json").is_file()
+    assert Path(result["animation_manifest_path"]).is_file()
+    render_job = engine.queue.get(result["render_job_id"])
+    assert render_job["type"] == "render_animation"
+    assert render_job["compute_class"] == "heavy"
+    assert render_job["payload"]["animation_contract"] == result["animation_contract"]
     with database.connect() as conn:
         rows = conn.execute("select provider_id,remaining from provider_capacity order by provider_id").fetchall()
     remaining = {row["provider_id"]: row["remaining"] for row in rows}
