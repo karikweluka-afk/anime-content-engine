@@ -76,7 +76,7 @@ async def _generate_one_locked(base_router=None):
     now = datetime.now(timezone.utc).isoformat()
     planned_metadata = json.dumps({
         "series": story["series_title"], "episode_number": episode_number,
-        "logline": episode.get("logline", ""), "episode": episode,
+        "logline": episode.get("logline", ""), "episode": episode, "original_work": True,
         "creative_qa": quality, "story_provider_id": story_provider_id,
         "feedback_guidance": feedback_guidance, "human_review_required": False, "copyright_status": "unverified",
         "copyright_scan_status": "requires_review", "third_party_rights_cleared": False,
@@ -103,18 +103,18 @@ async def _generate_one_locked(base_router=None):
             "story_provider_id": story_provider_id, "feedback_guidance": feedback_guidance,
             "production": result,
             "budget_snapshot": budget.snapshot(), "human_review_required": False,
-            "copyright_status": "unverified", "copyright_scan_status": "requires_review",
+            "original_work": True, "copyright_status": "pending", "copyright_scan_status": "pending",
             "media_provenance": result.get("media_provenance", {}),
             "third_party_content": result.get("media_provenance", {}).get("third_party_content", True),
             "third_party_rights_cleared": False,
-            "policy_status": "requires_review",
+            "policy_status": "pending",
             "audience_classification": "unknown",
-            "audience_classification_status": "requires_review",
-            "safety_scan_status": "requires_review",
+            "audience_classification_status": "pending",
+            "safety_scan_status": "pending",
             "ai_generated_media": result.get("media_provenance", {}).get("ai_generated_media", True),
             "contains_synthetic_media": True,
             "ai_disclosure_required": True,
-            "ai_disclosure_status": "requires_review",
+            "ai_disclosure_status": "pending",
             "ai_disclosed": False,
         }
         production_state = str(result.get("state") or "rendering")
