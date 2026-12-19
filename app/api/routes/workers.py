@@ -108,11 +108,61 @@ async def heartbeat_job(request: JobAck, _auth=Depends(require_api_key)):
 
 @router.post("/complete")
 async def complete(request: JobAck, _auth=Depends(require_api_key)):
-    job = queue.get(request.job_id)
-    if not job or job.get("status") != "running" or job.get("worker_id") != request.node_id or job.get("lease_token") != request.lease_token:
-        raise HTTPException(status_code=409, detail="Job lease is no longer valid")
-    if not queue.complete(request.job_id, worker_id=request.node_id, lease_token=request.lease_token):
-        raise HTTPException(status_code=409, detail="Job lease changed before completion was committed")
+    """Commit worker completion and its next workflow stage atomically."""
+    from app.queue.queue import utcnow
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM jobs WHERE id=? AND status='running' AND worker_id=? AND lease_token=? AND lease_until>?",
+            (request.job_id, request.node_id, request.lease_token, utcnow()),
+        ).fetchone()
+        if not row:
+            conn.execute("ROLLBACK")
+            raise HTTPException(status_code=409, detail="Job lease is no longer valid")
+        payload = json.loads(row["payload_json"] or "{}")
+        result = request.result or {}
+        if row["type"] == "render_short":
+            content_id = str(payload.get("content_id") or "")
+            contract = payload.get("render_contract")
+            artifact = result.get("artifact")
+            checksum = result.get("output_sha256")
+            if not content_id or not isinstance(contract, dict) or not isinstance(artifact, str):
+                conn.execute("ROLLBACK")
+                raise HTTPException(status_code=422, detail="Render completion is missing its contract or artifact")
+            if artifact != contract.get("output_name") or not isinstance(checksum, str) or len(checksum) != 64:
+                conn.execute("ROLLBACK")
+                raise HTTPException(status_code=422, detail="Render completion metadata is invalid")
+            artifact_root = Path(os.getenv("ACE_ARTIFACT_INBOX", "data/worker_artifacts")).resolve()
+            artifact_path = (artifact_root / content_id / "renders" / request.job_id / artifact).resolve()
+            if artifact_root not in artifact_path.parents or not artifact_path.is_file():
+                conn.execute("ROLLBACK")
+                raise HTTPException(status_code=409, detail="Uploaded render artifact is missing")
+            import hashlib
+            digest = hashlib.sha256()
+            with artifact_path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            if digest.hexdigest() != checksum:
+                conn.execute("ROLLBACK")
+                raise HTTPException(status_code=409, detail="Uploaded render artifact checksum mismatch")
+            finalize_payload = {
+                "content_id": content_id, "render_job_id": request.job_id,
+                "render_result": {"artifact": artifact, "output_sha256": checksum},
+            }
+            queue.enqueue_conn(
+                conn, "finalize_render", finalize_payload, priority=62,
+                idempotency_key=f"finalize:render:{request.job_id}", compute_class="light",
+            )
+        cur = conn.execute(
+            """UPDATE jobs SET status='completed',completed_at=?,error=NULL,next_run_at=NULL,
+               lease_until=NULL,heartbeat_at=NULL,worker_id=NULL,lease_token=NULL
+               WHERE id=? AND status='running' AND worker_id=? AND lease_token=?""",
+            (utcnow(), request.job_id, request.node_id, request.lease_token),
+        )
+        if cur.rowcount != 1:
+            conn.execute("ROLLBACK")
+            raise HTTPException(status_code=409, detail="Lease changed before completion committed")
+        conn.execute("COMMIT")
     return {"ok": True}
 
 
@@ -138,6 +188,44 @@ async def list_workers(_auth=Depends(require_api_key)):
         item["metadata"]=json.loads(item.pop("metadata_json"))
         result.append(item)
     return {"workers": result}
+
+
+@router.get("/artifact/{job_id}/{filename}")
+async def download_artifact(
+    job_id: str, filename: str, node_id: str, lease_token: str,
+    _auth=Depends(require_api_key),
+):
+    """Download only an input explicitly named by the currently leased render job."""
+    from fastapi.responses import FileResponse
+    name = Path(filename).name
+    if name != filename or name in {"", ".", ".."} or "/" in name or "\\\\" in name:
+        raise HTTPException(status_code=400, detail="Invalid artifact filename")
+    with connect() as conn:
+        row = conn.execute(
+            """SELECT type,status,worker_id,lease_token,lease_until,payload_json
+               FROM jobs WHERE id=?""", (job_id,)
+        ).fetchone()
+        node = conn.execute(
+            "SELECT 1 FROM compute_nodes WHERE node_id=? AND healthy=1", (node_id,)
+        ).fetchone()
+    if not node or not row or row["type"] != "render_short" or row["status"] != "running":
+        raise HTTPException(status_code=409, detail="No active render lease")
+    if row["worker_id"] != node_id or row["lease_token"] != lease_token or row["lease_until"] <= datetime.now(timezone.utc).isoformat():
+        raise HTTPException(status_code=409, detail="Render lease is no longer valid")
+    try:
+        payload = json.loads(row["payload_json"] or "{}")
+        contract = payload["render_contract"]
+        content_id = str(payload["content_id"])
+        allowed = {contract["audio_name"], *contract["visual_names"]}
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=409, detail="Render job contract is invalid")
+    if name not in allowed:
+        raise HTTPException(status_code=403, detail="Artifact is not an input to this render job")
+    inbox = Path(os.getenv("ACE_ARTIFACT_INBOX", "data/worker_artifacts")).resolve()
+    target = (inbox / content_id / "inputs" / name).resolve()
+    if inbox not in target.parents or not target.is_file():
+        raise HTTPException(status_code=404, detail="Render input not found")
+    return FileResponse(target, filename=name, media_type="application/octet-stream")
 
 
 @router.post("/artifact")
@@ -173,8 +261,12 @@ async def upload_artifact(
         raise HTTPException(status_code=403, detail="Artifact content does not match the leased job")
 
     safe_name = Path(file.filename or "artifact.bin").name
-    if safe_name in {"", ".", ".."}:
+    if safe_name in {"", ".", ".."} or safe_name != file.filename:
         raise HTTPException(status_code=400, detail="Invalid filename")
+    if job_payload.get("render_contract") is None or job_payload.get("render_contract", {}).get("output_name") != safe_name:
+        raise HTTPException(status_code=403, detail="Filename is not the output declared by this render job")
+    if job.get("type") != "render_short":
+        raise HTTPException(status_code=403, detail="Only render jobs may upload render artifacts")
     try:
         max_bytes = int(os.getenv("ACE_MAX_ARTIFACT_BYTES", str(512 * 1024 * 1024)))
     except (TypeError, ValueError):
@@ -182,11 +274,13 @@ async def upload_artifact(
     max_bytes = max(1, min(max_bytes, 2 * 1024 * 1024 * 1024))
 
     inbox = Path(os.getenv("ACE_ARTIFACT_INBOX", "data/worker_artifacts")).resolve()
-    root = (inbox / content_id).resolve()
+    root = (inbox / content_id / "renders" / job_id).resolve()
     if inbox not in root.parents:
         raise HTTPException(status_code=400, detail="Artifact path escapes the configured inbox")
     root.mkdir(parents=True, exist_ok=True)
     destination = root / safe_name
+    if destination.exists():
+        raise HTTPException(status_code=409, detail="Render artifact already exists; outputs are immutable")
     temporary = root / f".{safe_name}.{__import__('uuid').uuid4().hex}.part"
     total = 0
     try:
