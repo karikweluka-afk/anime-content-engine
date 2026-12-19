@@ -343,3 +343,9 @@ def test_remote_animation_artifact_transfer_and_completion_enqueue_finalizer(tmp
     assert finalize_payload["content_id"] == content_id
     assert finalize_payload["render_job_id"] == job_id
     assert finalize_payload["render_result"]["size_bytes"] == len(video)
+
+
+def test_oracle_local_worker_defaults_to_light_compute_only(monkeypatch):
+    from app.queue.worker import Worker
+    worker = Worker(notifier=object())
+    assert worker.compute_classes == ("light",)
