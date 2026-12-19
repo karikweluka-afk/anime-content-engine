@@ -281,6 +281,9 @@ class ProductionEngine:
                 content_id, manifest.audio_path, visual_paths,
                 root=self.artifact_root, target_seconds=int(target_seconds),
                 width=1080, height=1920, fps=30,
+                subtitle_path=subtitle_path,
+                visual_durations=[shot.duration for shot in visual_plan],
+                motion=bool(motion),
             )
             manifest.metadata.update({
                 "render_mode": "still_art_motion",
