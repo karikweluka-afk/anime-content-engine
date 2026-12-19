@@ -7,6 +7,13 @@ from app.database import database
 from app.queue.queue import JobQueue
 
 
+def render_payload(content_id, output_name="video.mp4"):
+    return {"content_id": content_id, "render_contract": {
+        "audio_name": "audio.wav", "visual_names": ["visual.png"],
+        "output_name": output_name,
+    }}
+
+
 def setup_db(tmp_path, monkeypatch):
     db = tmp_path / 'distributed.sqlite3'
     monkeypatch.setenv('ACE_DB_PATH', str(db))
@@ -64,7 +71,7 @@ def test_worker_artifact_upload_is_path_safe(tmp_path, monkeypatch):
     monkeypatch.setenv('ACE_ARTIFACT_INBOX', str(inbox))
     from app.main import app
     q = JobQueue()
-    job_id = q.enqueue('render', {'content_id': 'music-safe'}, compute_class='heavy')
+    job_id = q.enqueue('render_short', render_payload('music-safe'), compute_class='heavy')
     with TestClient(app) as client:
         registered = client.post('/workers/register', headers={'X-API-Key': 'secret'}, json={
             'node_id': 'remote-a', 'cpu': 2, 'memory_gb': 8, 'classes': ['heavy'],
@@ -92,7 +99,7 @@ def test_worker_artifact_upload_enforces_size_limit_and_cleans_partial_file(tmp_
     monkeypatch.setenv('ACE_ARTIFACT_INBOX', str(tmp_path / 'limited-inbox'))
     from app.main import app
     q = JobQueue()
-    job_id = q.enqueue('render', {'content_id': 'music-safe'}, compute_class='heavy')
+    job_id = q.enqueue('render_short', render_payload('music-safe'), compute_class='heavy')
     with TestClient(app) as client:
         client.post('/workers/register', headers={'X-API-Key': 'secret'}, json={
             'node_id': 'remote-b', 'cpu': 2, 'memory_gb': 8, 'classes': ['heavy'],
@@ -184,7 +191,7 @@ def test_worker_artifact_upload_rejects_wrong_content_and_stale_lease(tmp_path, 
     monkeypatch.setenv('ACE_ARTIFACT_INBOX', str(tmp_path / 'lease-inbox'))
     from app.main import app
     q = JobQueue()
-    job_id = q.enqueue('render', {'content_id': 'expected-content'}, compute_class='heavy')
+    job_id = q.enqueue('render_short', render_payload('expected-content', 'artifact.mp4'), compute_class='heavy')
     with TestClient(app) as client:
         client.post('/workers/register', headers={'X-API-Key': 'secret'}, json={
             'node_id': 'lease-node', 'cpu': 2, 'memory_gb': 8, 'classes': ['heavy'],
@@ -194,7 +201,7 @@ def test_worker_artifact_upload_rejects_wrong_content_and_stale_lease(tmp_path, 
                   'lease_token': job['lease_token']}
         wrong_content = client.post('/workers/artifact', headers={'X-API-Key': 'secret'},
             data={**common, 'content_id': 'other-content'},
-            files={'file': ('artifact.bin', b'x', 'application/octet-stream')})
+            files={'file': ('artifact.mp4', b'x', 'video/mp4')})
         assert wrong_content.status_code == 403
         stale = client.post('/workers/artifact', headers={'X-API-Key': 'secret'},
             data={**common, 'content_id': 'expected-content', 'lease_token': 'stale-token'},
@@ -213,7 +220,7 @@ def test_worker_artifact_upload_rejects_symlink_escape(tmp_path, monkeypatch):
     monkeypatch.setenv('ACE_ARTIFACT_INBOX', str(inbox))
     from app.main import app
     q = JobQueue()
-    job_id = q.enqueue('render', {'content_id': 'music-safe'}, compute_class='heavy')
+    job_id = q.enqueue('render_short', render_payload('music-safe'), compute_class='heavy')
     with TestClient(app) as client:
         client.post('/workers/register', headers={'X-API-Key': 'secret'}, json={
             'node_id': 'symlink-node', 'cpu': 2, 'memory_gb': 8, 'classes': ['heavy'],
@@ -222,7 +229,7 @@ def test_worker_artifact_upload_rejects_symlink_escape(tmp_path, monkeypatch):
         response = client.post('/workers/artifact', headers={'X-API-Key': 'secret'},
             data={'node_id': 'symlink-node', 'content_id': 'music-safe',
                   'job_id': job_id, 'lease_token': job['lease_token']},
-            files={'file': ('escape.bin', b'blocked', 'application/octet-stream')})
+            files={'file': ('escape.mp4', b'blocked', 'video/mp4')})
     assert response.status_code == 400
     assert not list(outside.iterdir())
 
