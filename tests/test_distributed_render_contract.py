@@ -25,6 +25,10 @@ def test_render_contract_rejects_path_traversal():
         "target_seconds": 50,
         "audio_sha256": "a" * 64,
         "visual_sha256": ["b" * 64],
+        "subtitle_name": None,
+        "subtitle_sha256": None,
+        "visual_durations": [],
+        "motion": True,
     }
     with pytest.raises(ValueError, match="filename"):
         RenderJobContract.from_payload(payload)
