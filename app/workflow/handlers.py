@@ -73,6 +73,7 @@ class Workflow:
         worker.register("research_release", self.research_release)
         worker.register("generate_script", self.generate_script)
         worker.register("produce_short", self.produce_short)
+        worker.register("finalize_render", self.finalize_render)
         worker.register("plan_animated_comedy", self.plan_animated_comedy)
         worker.register("produce_animated_comedy", self.produce_animated_comedy)
         worker.register("publish_youtube", self.publish_youtube)
@@ -260,11 +261,40 @@ class Workflow:
         meta = json.loads(item["metadata_json"] or "{}") if item else {}
         if os.getenv("REQUIRE_SCRIPT_EVIDENCE", "1") == "1" and not meta.get("script_evidence_complete", False):
             raise RuntimeError("Script evidence gate failed: draft is not fully traceable to research evidence")
-        result = await self.production.produce_short(content_id, draft["narration"], target_seconds=int(draft["estimated_seconds"]))
-        with connect() as conn:
-            conn.execute("UPDATE content_items SET status='ready_to_publish',updated_at=datetime('now') WHERE id=?", (content_id,))
-        # The human-review endpoint creates the publication job after approval.
-        return result
+        # ProductionEngine returns after enqueueing a remote render. The
+        # finalize_render stage performs checksum, media QA, and admission.
+        return await self.production.produce_short(
+            content_id, draft["narration"],
+            target_seconds=int(draft["estimated_seconds"]),
+        )
+
+    async def finalize_render(self, job):
+        payload = job.get("payload") or {}
+        content_id = str(payload.get("content_id") or "")
+        render_job_id = str(payload.get("render_job_id") or "")
+        if not content_id or not render_job_id:
+            raise ValueError("Finalize job is missing content_id or render_job_id")
+        manifest = self.production.finalize_render(
+            content_id=content_id,
+            render_job_id=render_job_id,
+            render_result=payload.get("render_result"),
+        )
+        video_path = manifest.get("video_path")
+        gate = self.publish_gate.check(content_id, video_path)
+        if gate.get("ok") is True:
+            from app.queue.queue import JobQueue
+            publish_job_id = JobQueue().enqueue(
+                "publish_youtube",
+                {"content_id": content_id, "video_path": video_path},
+                priority=60,
+                idempotency_key=f"publish-youtube:{content_id}",
+                compute_class="light",
+            )
+            return {"status": "publication_queued", "publish_job_id": publish_job_id}
+        # Automated checks are fail-closed. No reviewer queue or manual
+        # approval endpoint is created; a future evidence update may re-run
+        # the admission check and enqueue publication.
+        return {"status": "held_by_automated_gate", "errors": gate.get("errors", [])}
 
 
     async def plan_animated_comedy(self, job):
