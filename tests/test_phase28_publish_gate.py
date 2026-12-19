@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import pytest
 from app.database import database
 from app.publishing.gate import PublishGate
 from app.youtube.publisher import PublicationStore, PublishResult
