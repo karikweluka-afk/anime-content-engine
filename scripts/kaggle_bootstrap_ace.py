@@ -14,8 +14,10 @@ def run(args, **kwargs):
     return subprocess.run([str(arg) for arg in args], check=True, **kwargs)
 
 
-def checkpoints_present(root):
-    folders = ("acestep-v15-turbo", "acestep-5Hz-lm-1.7B", "vae", "Qwen3-Embedding-0.6B")
+def checkpoints_present(root, *, with_lm=False):
+    folders = ("acestep-v15-turbo", "vae", "Qwen3-Embedding-0.6B")
+    if with_lm:
+        folders += ("acestep-5Hz-lm-1.7B",)
     return all(any(p.is_file() and p.stat().st_size > 0
                    for p in (root / name).rglob("*.safetensors"))
                for name in folders)
@@ -31,7 +33,7 @@ def environment_ready(python, env):
     return result.returncode == 0
 
 
-def bootstrap(working):
+def bootstrap(working, *, with_lm=False):
     working = Path(working).resolve()
     working.mkdir(parents=True, exist_ok=True)
     ace = working / "ACE-Step-1.5"
@@ -57,9 +59,19 @@ def bootstrap(working):
     else:
         print("Reusing ACE-Step environment", flush=True)
     checkpoints = ace / "checkpoints"
-    if not checkpoints_present(checkpoints):
-        run([python, "-m", "acestep.model_downloader"], cwd=ace, env=env)
-        if not checkpoints_present(checkpoints):
+    if not checkpoints_present(checkpoints, with_lm=with_lm):
+        if with_lm:
+            run([python, "-m", "acestep.model_downloader"], cwd=ace, env=env)
+        else:
+            checkpoints.mkdir(parents=True, exist_ok=True)
+            download = (
+                "from huggingface_hub import snapshot_download; "
+                "import sys; snapshot_download(repo_id='ACE-Step/Ace-Step1.5', "
+                "local_dir=sys.argv[1], allow_patterns=['acestep-v15-turbo/*', "
+                "'vae/*', 'Qwen3-Embedding-0.6B/*'])"
+            )
+            run([python, "-c", download, checkpoints], cwd=ace, env=env)
+        if not checkpoints_present(checkpoints, with_lm=with_lm):
             raise RuntimeError("Expected ACE-Step checkpoint files are missing")
     else:
         print("Reusing ACE-Step checkpoints", flush=True)
@@ -70,4 +82,7 @@ def bootstrap(working):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--working", default="/kaggle/working")
-    bootstrap(parser.parse_args().working)
+    parser.add_argument("--with-lm", action="store_true",
+                        help="Also download the optional 1.7B planning model")
+    args = parser.parse_args()
+    bootstrap(args.working, with_lm=args.with_lm)
