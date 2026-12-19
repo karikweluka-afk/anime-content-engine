@@ -169,20 +169,20 @@ class ProductionEngine:
                 "SELECT metadata_json FROM content_items WHERE id=?", (content_id,)
             ).fetchone()
             meta = json.loads(row["metadata_json"] or "{}") if row else {}
-            meta.update({
-                "copyright_status": "unverified",
-                "copyright_scan_status": "requires_review",
-                "policy_status": "requires_review",
-                "audience_classification": "unknown",
-                "audience_classification_status": "requires_review",
-                "safety_scan_status": "requires_review",
-                "ai_generated_media": manifest.metadata.get("ai_generated_media") is True,
-                "ai_disclosure_required": manifest.metadata.get("ai_generated_media") is True,
-                "ai_disclosure_status": "requires_review",
-                "contains_synthetic_media": True,
-                "human_review_required": False,
-                "render_integrity": {"sha256": digest, "size_bytes": output.stat().st_size},
-            })
+            meta.setdefault("copyright_status", "unverified")
+            meta.setdefault("copyright_scan_status", "pending")
+            meta.setdefault("policy_status", "pending")
+            meta.setdefault("audience_classification", "unknown")
+            meta.setdefault("audience_classification_status", "pending")
+            meta.setdefault("safety_scan_status", "pending")
+            meta["ai_generated_media"] = manifest.metadata.get("ai_generated_media") is True
+            meta["ai_disclosure_required"] = manifest.metadata.get("ai_generated_media") is True
+            meta.setdefault("ai_disclosure_status", "pending")
+            meta["contains_synthetic_media"] = True
+            meta["third_party_content"] = third_party_content
+            meta["third_party_rights_cleared"] = rights_cleared
+            meta["human_review_required"] = False
+            meta["render_integrity"] = {"sha256": digest, "size_bytes": output.stat().st_size}
             conn.execute(
                 "UPDATE content_items SET status=?,metadata_json=?,updated_at=datetime('now') WHERE id=?",
                 ("ready_to_publish" if qa["ok"] else "failed", json.dumps(meta, sort_keys=True), content_id),
@@ -243,7 +243,7 @@ class ProductionEngine:
                 "render_inputs_dir": str(staged_inputs),
                 "audio_provider_id": audio_provider_id,
                 "visual_provider_ids": [],
-                "ai_generated_media": audio_provider_id != "espeak-local",
+                "ai_generated_media": True,
                 "script_generated_by_ai": True,
             })
             manifest.state = ProductionState.RENDERING.value
@@ -286,7 +286,7 @@ class ProductionEngine:
                     "visual_shot_count": 0,
                     "unique_visual_generations": 0,
                     "duplicate_visuals_reused": 0,
-                    "ai_generated_media": audio.get("provider_id", "unknown") != "espeak-local",
+                    "ai_generated_media": True,
                     "third_party_content": audio.get("provider_id", "unknown") != "espeak-local",
                 },
             }
