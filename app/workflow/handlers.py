@@ -307,7 +307,7 @@ class Workflow:
         day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         job_id = JobQueue().enqueue(
             "produce_animated_comedy", {}, priority=75,
-            idempotency_key=f"animated-comedy:{day}", compute_class="heavy",
+            idempotency_key=f"animated-comedy:{day}", compute_class="light",
         )
         return {"status": "queued", "job_id": job_id, "budget": snapshot}
 
