@@ -65,8 +65,9 @@ def test_stage_uses_unique_stable_names_and_verifies_hashes(tmp_path: Path):
         "episode-1", audio, [first, second], root=tmp_path / "inbox",
         target_seconds=42,
     )
-    assert contract.audio_name == "audio.wav"
-    assert contract.visual_names == ("visual-00.png", "visual-01.jpg")
+    assert contract.audio_name.startswith("audio-") and contract.audio_name.endswith(".wav")
+    assert contract.visual_names[0].startswith("visual-00-") and contract.visual_names[0].endswith(".png")
+    assert contract.visual_names[1].startswith("visual-01-") and contract.visual_names[1].endswith(".jpg")
     assert len(set(contract.visual_names)) == 2
     staged_audio, staged_visuals = verify_render_inputs(contract, inputs)
     assert staged_audio.read_bytes() == b"audio-bytes"
