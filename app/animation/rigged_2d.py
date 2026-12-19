@@ -500,7 +500,7 @@ class Rigged2DRenderer:
         if self.width < 320 or self.height < 568 or self.width % 2 or self.height % 2 or not 6 <= self.fps <= 30:
             raise ValueError("2D render dimensions must be even and at least 320x568; fps must be 6-30")
 
-    def render(self, *, scenes, audio, output, target_seconds=55, subtitle_path=None):
+    def render(self, *, scenes, audio, output, target_seconds=55, subtitle_path=None, _encoder_override=None):
         if not scenes or not isinstance(scenes,(list,tuple)) or len(scenes)>self.max_scenes:
             raise ValueError(f"Animation must contain 1-{self.max_scenes} scenes")
         normalized=[normalize_scene(scene) for scene in scenes]
@@ -525,7 +525,7 @@ class Rigged2DRenderer:
             idx=max(range(len(frame_counts)),key=weights.__getitem__)
             frame_counts[idx]+=1
         temporary=output.with_name(output.stem+".partial"+output.suffix)
-        requested_encoder = os.getenv("ACE_ANIMATION_VIDEO_CODEC", "libx264").strip().lower()
+        requested_encoder = (_encoder_override or os.getenv("ACE_ANIMATION_VIDEO_CODEC", "libx264")).strip().lower()
         if requested_encoder not in {"libx264", "h264_nvenc"}:
             raise ValueError("ACE_ANIMATION_VIDEO_CODEC must be libx264 or h264_nvenc")
         encoder = requested_encoder
@@ -571,6 +571,15 @@ class Rigged2DRenderer:
                 if return_code != 0:
                     error_log.seek(0)
                     detail=error_log.read()[-5000:].decode("utf-8","replace")
+                    if encoder == "h264_nvenc":
+                        # A visible encoder does not guarantee a working driver
+                        # or device. Retry once with the free CPU encoder.
+                        temporary.unlink(missing_ok=True)
+                        return self.render(
+                            scenes=scenes, audio=audio, output=output,
+                            target_seconds=target_seconds, subtitle_path=subtitle_path,
+                            _encoder_override="libx264",
+                        )
                     raise RuntimeError("2D animation encoding failed: "+detail)
             if not temporary.is_file() or temporary.stat().st_size < 1024:
                 raise RuntimeError("2D animation renderer produced an empty video")
