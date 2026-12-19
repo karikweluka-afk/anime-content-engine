@@ -115,6 +115,8 @@ def test_animation_contract_stages_scene_manifest_and_verifies_checksums(tmp_pat
     staged_audio, staged_scenes, staged_subtitles = verify_animation_inputs(restored, inputs)
     assert staged_audio.read_bytes() == audio.read_bytes()
     assert staged_scenes.is_file() and staged_subtitles.is_file()
+    staged_scene_data = json.loads(staged_scenes.read_text(encoding="utf-8"))
+    assert staged_scene_data[0]["animation"]["characters"][0]["name"] == "Ruin"
     assert restored.content_id == "episode-animation"
     assert restored.output_name == "final.mp4"
 
