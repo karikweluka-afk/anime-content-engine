@@ -40,7 +40,7 @@ class ProductionEngine:
         self.assets = assets or AssetStore()
         self.orchestrator = ProductionOrchestrator(router, self.assets, self.work_dir)
         self.queue = JobQueue()
-        self.artifact_root = Path("data/worker_artifacts").resolve()
+        self.artifact_root = Path(__import__("os").getenv("ACE_ARTIFACT_INBOX", "data/worker_artifacts")).resolve()
 
     def _save_manifest(self, manifest: ProductionManifest):
         now = datetime.now(timezone.utc).isoformat()
