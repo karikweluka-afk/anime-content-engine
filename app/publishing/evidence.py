@@ -60,10 +60,22 @@ class AutomatedEvidenceProducer:
                 rights_complete = False
         rights_complete = rights_complete and bool(linked_assets)
 
-        combined_text = " ".join(
-            str(meta.get(key) or "")
-            for key in ("title", "youtube_title", "description", "narration", "lyrics", "logline")
+        episode = meta.get("episode") if isinstance(meta.get("episode"), dict) else {}
+        scene_text = " ".join(
+            str(scene.get(key) or "")
+            for scene in (episode.get("scenes") or [])
+            if isinstance(scene, dict)
+            for key in ("action", "dialogue", "visual_prompt")
         )
+        combined_text = " ".join([
+            str(item["title"] or ""),
+            *(str(meta.get(key) or "") for key in (
+                "title", "youtube_title", "description", "narration", "lyrics", "logline",
+            )),
+            str(episode.get("narration") or ""),
+            str(episode.get("logline") or ""),
+            scene_text,
+        ])
         policy_flags = scan_text_policy(combined_text)
         policy_status = "fail" if policy_flags else "pass"
         if str(meta.get("policy_status") or "").lower() in _PENDING:
