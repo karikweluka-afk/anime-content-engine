@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Kaggle/remote worker for immutable, lease-bound short renders.
+
+The controller creates render_short jobs. This process downloads only the
+contract's named inputs, verifies every SHA-256, renders locally, uploads the
+immutable MP4 while the lease is active, and returns its checksum.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+import sys
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from app.infrastructure.remote_worker import RemoteWorkerAgent
+from app.production.qa import validate_artifact
+from app.production.render import FFmpegRenderer
+from app.production.render_job import (
+    RenderJobContract,
+    sha256_file,
+    verify_render_inputs,
+)
+
+
+def build_render_handler(agent: RemoteWorkerAgent):
+    async def render_short(job: dict) -> dict:
+        payload = job.get("payload") or {}
+        contract = RenderJobContract.from_payload(payload.get("render_contract"))
+        if payload.get("content_id") != contract.content_id:
+            raise ValueError("Job content_id does not match the render contract")
+
+        job_root = (agent.work_dir / contract.content_id / str(job["id"])).resolve()
+        if agent.work_dir not in job_root.parents:
+            raise ValueError("Render work directory escapes configured worker root")
+        job_root.mkdir(parents=True, exist_ok=True)
+
+        await agent.download_artifact(job, contract.audio_name, job_root / contract.audio_name)
+        for name in contract.visual_names:
+            await agent.download_artifact(job, name, job_root / name)
+
+        audio, visuals = verify_render_inputs(contract, job_root)
+        output = job_root / contract.output_name
+        durations = [contract.target_seconds / len(visuals)] * len(visuals)
+        FFmpegRenderer().render(
+            audio=audio,
+            visuals=visuals,
+            output=output,
+            width=contract.width,
+            height=contract.height,
+            fps=contract.fps,
+            visual_durations=durations,
+            motion=True,
+        )
+
+        errors = validate_artifact(output, min_bytes=1024)
+        if errors:
+            raise RuntimeError("Render output failed artifact validation: " + ", ".join(errors))
+        output_sha256 = sha256_file(output)
+        upload = await agent.upload_artifact(job, contract.content_id, output)
+        if int(upload.get("size", 0)) != output.stat().st_size:
+            raise RuntimeError("Controller reported an unexpected uploaded artifact size")
+
+        return {
+            "artifact": contract.output_name,
+            "output_sha256": output_sha256,
+            "size_bytes": output.stat().st_size,
+            "contract_schema_version": contract.schema_version,
+        }
+
+    return render_short
+
+
+async def main() -> None:
+    controller_url = os.environ["ACE_CONTROLLER_URL"]
+    api_key = os.environ["ACE_API_KEY"]
+    classes = tuple(
+        item.strip()
+        for item in os.getenv("COMPUTE_CLASSES", "heavy").split(",")
+        if item.strip()
+    )
+    if "heavy" not in classes:
+        raise SystemExit("This render worker must register the heavy compute class.")
+    agent = RemoteWorkerAgent(
+        controller_url,
+        api_key,
+        node_id=os.getenv("ACE_WORKER_NODE_ID"),
+        compute_classes=classes,
+        lease_seconds=int(os.getenv("ACE_WORKER_LEASE_SECONDS", "1800")),
+        poll_seconds=float(os.getenv("ACE_WORKER_POLL_SECONDS", "2")),
+        work_dir=os.getenv("ACE_RENDER_WORK_DIR", "data/render-worker"),
+    )
+    agent.handlers["render_short"] = build_render_handler(agent)
+    await agent.run()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
