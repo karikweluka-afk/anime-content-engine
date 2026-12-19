@@ -214,15 +214,47 @@ CREATE INDEX IF NOT EXISTS idx_youtube_playlist_items_playlist ON youtube_playli
 """
 
 
-def connect(path=None):
-    path = Path(path or DEFAULT_DB)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=30, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=30000")
-    conn.execute("PRAGMA foreign_keys=ON")
-    conn.execute("PRAGMA journal_mode=WAL")
-    return conn
+def connect(path=None, *, timeout=30, retries=5):
+    """Open a configured SQLite connection with bounded recovery from transient I/O errors.
+
+    Resolve the database path once, create its parent directory, and avoid
+    changing journal mode on every connection. WAL mode is configured by
+    initialize() through SCHEMA, not by concurrent request/worker connections.
+    """
+    import time
+
+    db_path = Path(path or DEFAULT_DB).expanduser().resolve()
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    attempts = max(1, int(retries))
+    last_error = None
+
+    for attempt in range(attempts):
+        try:
+            conn = sqlite3.connect(
+                str(db_path),
+                timeout=float(timeout),
+                isolation_level=None,
+            )
+            conn.row_factory = sqlite3.Row
+            conn.execute(f"PRAGMA busy_timeout={int(float(timeout) * 1000)}")
+            conn.execute("PRAGMA foreign_keys=ON")
+            return conn
+        except sqlite3.OperationalError as exc:
+            last_error = exc
+            message = str(exc).lower()
+            transient = (
+                "unable to open database file" in message
+                or "database is locked" in message
+                or "database is busy" in message
+            )
+            if not transient or attempt + 1 >= attempts:
+                raise sqlite3.OperationalError(
+                    f"SQLite connection failed for {db_path} "
+                    f"(attempt {attempt + 1}/{attempts}): {exc}"
+                ) from exc
+            time.sleep(min(0.1 * (2 ** attempt), 1.0))
+
+    raise sqlite3.OperationalError(f"SQLite connection failed for {db_path}: {last_error}")
 
 
 def _ensure_column(conn, table, column, definition):
