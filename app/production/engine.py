@@ -61,13 +61,17 @@ class ProductionEngine:
     def finalize_render(self, *, content_id, render_job_id, render_result):
         """Verify a completed remote render before registering or admitting it."""
         job = self.queue.get(render_job_id)
-        if not job or job.get("type") != "render_short" or job.get("status") != "completed":
+        if not job or job.get("type") not in {"render_short", "render_animation"} or job.get("status") != "completed":
             raise RuntimeError("Render job is missing, incomplete, or has the wrong type")
         payload = job.get("payload") or {}
         if str(payload.get("content_id")) != str(content_id):
             raise RuntimeError("Render job belongs to a different content item")
-        from app.production.render_job import RenderJobContract
-        contract = RenderJobContract.from_payload(payload.get("render_contract"))
+        if job["type"] == "render_short":
+            from app.production.render_job import RenderJobContract
+            contract = RenderJobContract.from_payload(payload.get("render_contract"))
+        else:
+            from app.production.animation_job import AnimationJobContract
+            contract = AnimationJobContract.from_payload(payload.get("animation_contract"))
         if contract.content_id != str(content_id):
             raise RuntimeError("Render contract belongs to a different content item")
         if not isinstance(render_result, dict):
@@ -128,6 +132,24 @@ class ProductionEngine:
             audio_provider_id != "espeak-local"
             or any(provider_id != "procedural-art" for provider_id in visual_provider_ids)
         )
+        if job["type"] == "render_animation":
+            animation_contract = payload.get("animation_contract") or {}
+            scene_manifest = (
+                self.artifact_root / str(content_id) / "inputs" /
+                str(animation_contract.get("scenes_name", ""))
+            )
+            if not scene_manifest.is_file():
+                raise FileNotFoundError("Verified animation scene manifest is missing")
+            self.assets.register(
+                "animation_manifest", scene_manifest,
+                license_status="commercial_ok",
+                metadata={
+                    "content_id": content_id, "animation_mode": "rigged_2d",
+                    "third_party_content": False, "third_party_rights_cleared": True,
+                    "rights_cleared": True,
+                    "rights_basis": "original_local_animation_scene_data",
+                },
+            )
         rights_cleared = not third_party_content
         self.assets.register(
             "video", output,
@@ -196,34 +218,65 @@ class ProductionEngine:
         video_path = out_dir / "final.mp4"
 
         if animation_scenes is not None:
-            # Full character animation uses locally rendered, reusable 2D puppet
-            # rigs. It intentionally bypasses per-shot image generation entirely.
-            from app.animation.rigged_2d import Rigged2DRenderer
             if not isinstance(animation_scenes, (list, tuple)) or not animation_scenes:
                 raise ValueError("animation_scenes must be a non-empty scene list")
             if len(animation_scenes) > 12:
                 raise ValueError("Animated short exceeds the 12-scene production limit")
-            manifest.visual_paths = []
-            manifest.metadata.update({"animation_mode": "rigged_2d", "character_animation": True})
-            manifest.state = ProductionState.ASSETS_READY.value
-            self._save_manifest(manifest)
-            manifest.state = ProductionState.RENDERING.value
-            self._save_manifest(manifest)
-            animation_renderer = self.animation_renderer or Rigged2DRenderer()
-            animation_renderer.render(
-                scenes=animation_scenes, audio=manifest.audio_path, output=video_path,
-                target_seconds=target_seconds, subtitle_path=subtitle_path,
-            )
+            from app.production.animation_job import stage_animation_render_inputs
             animation_manifest_path = out_dir / "animation-scenes.json"
-            animation_manifest_path.write_text(json.dumps(animation_scenes, ensure_ascii=False, indent=2), encoding="utf-8")
-            self.assets.register(
-                "animation_manifest", animation_manifest_path, license_status="commercial_ok",
-                metadata={"content_id": content_id, "animation_mode": "rigged_2d",
-                          "third_party_content": False, "rights_cleared": True,
-                          "rights_basis": "original_local_animation_scene_data"},
+            animation_manifest_path.write_text(
+                json.dumps(animation_scenes, ensure_ascii=False, sort_keys=True, indent=2),
+                encoding="utf-8",
+            )
+            contract, staged_inputs = stage_animation_render_inputs(
+                content_id, manifest.audio_path, animation_scenes,
+                root=self.artifact_root, target_seconds=int(target_seconds),
+                width=720, height=1280, fps=24, subtitle_path=subtitle_path,
             )
             audio_provider_id = audio.get("provider_id", "unknown")
-            hosted_audio = audio_provider_id != "espeak-local"
+            manifest.visual_paths = []
+            manifest.metadata.update({
+                "animation_mode": "rigged_2d",
+                "character_animation": True,
+                "render_mode": "rigged_2d",
+                "animation_contract": contract.to_payload(),
+                "render_inputs_dir": str(staged_inputs),
+                "audio_provider_id": audio_provider_id,
+                "visual_provider_ids": [],
+                "ai_generated_media": audio_provider_id != "espeak-local",
+                "script_generated_by_ai": True,
+            })
+            manifest.state = ProductionState.RENDERING.value
+            self._save_manifest(manifest)
+            self.assets.register(
+                "animation_manifest", animation_manifest_path,
+                license_status="commercial_ok",
+                metadata={
+                    "content_id": content_id, "animation_mode": "rigged_2d",
+                    "third_party_content": False, "third_party_rights_cleared": True,
+                    "rights_cleared": True,
+                    "rights_basis": "original_local_animation_scene_data",
+                },
+            )
+            render_job_id = self.queue.enqueue(
+                "render_animation",
+                {"content_id": content_id, "animation_contract": contract.to_payload()},
+                priority=75,
+                idempotency_key=(
+                    "render-animation:" + content_id + ":" +
+                    __import__("hashlib").sha256(
+                        json.dumps(contract.to_payload(), sort_keys=True).encode("utf-8")
+                    ).hexdigest()
+                ),
+                compute_class="heavy",
+            )
+            return {
+                "content_id": content_id,
+                "state": ProductionState.RENDERING.value,
+                "render_job_id": render_job_id,
+                "animation_contract": contract.to_payload(),
+                "status": "animation_render_queued",
+            }
         else:
             if visual_prompts is not None:
                 if not isinstance(visual_prompts, (list, tuple)) or not visual_prompts:
