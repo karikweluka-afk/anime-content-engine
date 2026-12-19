@@ -8,7 +8,7 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Header
 from pydantic import BaseModel, Field
 
 from app.api.auth import require_api_key
@@ -192,7 +192,9 @@ async def list_workers(_auth=Depends(require_api_key)):
 
 @router.get("/artifact/{job_id}/{filename}")
 async def download_artifact(
-    job_id: str, filename: str, node_id: str, lease_token: str,
+    job_id: str, filename: str,
+    node_id: str = Header(..., alias="X-Worker-Node"),
+    lease_token: str = Header(..., alias="X-Worker-Lease"),
     _auth=Depends(require_api_key),
 ):
     """Download only an input explicitly named by the currently leased render job."""
@@ -293,7 +295,11 @@ async def upload_artifact(
                 if total > max_bytes:
                     raise HTTPException(status_code=413, detail=f"Artifact exceeds the {max_bytes}-byte upload limit")
                 out.write(chunk)
-        os.replace(temporary, destination)
+        try:
+            os.link(temporary, destination)
+        except FileExistsError:
+            raise HTTPException(status_code=409, detail="Render artifact already exists; outputs are immutable")
+        temporary.unlink(missing_ok=True)
     finally:
         temporary.unlink(missing_ok=True)
         await file.close()
