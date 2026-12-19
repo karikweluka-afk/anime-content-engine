@@ -155,7 +155,7 @@ class RemoteWorkerAgent:
         await self._request("POST", path, json=payload, headers=self._headers())
 
     async def _heartbeat_loop(self, job: dict, lost: asyncio.Event) -> None:
-        interval = max(5, self.lease_seconds // 3)
+        interval = max(5, min(60, self.lease_seconds // 3))
         while not self.stop_event.is_set():
             await asyncio.sleep(interval)
             try:
@@ -211,8 +211,13 @@ class RemoteWorkerAgent:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
             self._client = client
             await self.register()
+            last_registration = asyncio.get_running_loop().time()
             while not self.stop_event.is_set():
                 try:
+                    now = asyncio.get_running_loop().time()
+                    if now - last_registration >= 30:
+                        await self.register()
+                        last_registration = now
                     job = await self.claim()
                     if job is None:
                         await asyncio.sleep(self.poll_seconds)
