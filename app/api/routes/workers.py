@@ -220,6 +220,8 @@ async def download_artifact(
         contract = payload["render_contract"]
         content_id = str(payload["content_id"])
         allowed = {contract["audio_name"], *contract["visual_names"]}
+        if contract.get("subtitle_name"):
+            allowed.add(contract["subtitle_name"])
     except (KeyError, TypeError, ValueError):
         raise HTTPException(status_code=409, detail="Render job contract is invalid")
     if name not in allowed:
