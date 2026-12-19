@@ -276,6 +276,19 @@ class ProductionEngine:
                 "render_job_id": render_job_id,
                 "animation_contract": contract.to_payload(),
                 "status": "animation_render_queued",
+                "audio_path": manifest.audio_path,
+                "subtitle_path": str(subtitle_path),
+                "visual_paths": [],
+                "animation_manifest_path": str(animation_manifest_path),
+                "media_provenance": {
+                    "animation_mode": "rigged_2d",
+                    "character_animation": True,
+                    "visual_shot_count": 0,
+                    "unique_visual_generations": 0,
+                    "duplicate_visuals_reused": 0,
+                    "ai_generated_media": audio.get("provider_id", "unknown") != "espeak-local",
+                    "third_party_content": audio.get("provider_id", "unknown") != "espeak-local",
+                },
             }
         else:
             if visual_prompts is not None:
@@ -368,12 +381,28 @@ class ProductionEngine:
                 ),
                 compute_class="heavy",
             )
+            unique_visuals = len(set(visual_paths))
             return {
                 "content_id": content_id,
                 "state": ProductionState.RENDERING.value,
                 "render_job_id": render_job_id,
                 "render_contract": contract.to_payload(),
                 "status": "render_queued",
+                "audio_path": manifest.audio_path,
+                "subtitle_path": str(subtitle_path),
+                "visual_paths": visual_paths,
+                "media_provenance": {
+                    "animation_mode": "still_art_motion",
+                    "character_animation": False,
+                    "visual_shot_count": len(visual_paths),
+                    "unique_visual_generations": unique_visuals,
+                    "duplicate_visuals_reused": len(visual_paths) - unique_visuals,
+                    "ai_generated_media": True,
+                    "third_party_content": (
+                        audio.get("provider_id", "unknown") != "espeak-local"
+                        or any(item != "procedural-art" for item in visual_provider_ids)
+                    ),
+                },
             }
 
         manifest.video_path = str(video_path)
