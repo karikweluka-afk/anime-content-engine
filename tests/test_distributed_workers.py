@@ -348,4 +348,6 @@ def test_remote_animation_artifact_transfer_and_completion_enqueue_finalizer(tmp
 def test_oracle_local_worker_defaults_to_light_compute_only(monkeypatch):
     from app.queue.worker import Worker
     worker = Worker(notifier=object())
-    assert worker.compute_classes == ("light",)
+    assert worker.compute_classes == ("light", "music")
+    assert "heavy" not in worker.compute_classes
+    assert "gpu" not in worker.compute_classes
