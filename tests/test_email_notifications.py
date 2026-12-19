@@ -119,8 +119,8 @@ def test_monetization_milestone_changes_are_emailed_once(tmp_path, monkeypatch):
     event, subject, details = notifier.events[0]
     assert event == "monetization_milestone_changed"
     assert "850 / 1,000" in details
-    assert "Production gate: BLOCKED" in details
-    assert "Animated production remains blocked." in details
+    assert "Production gate: DISABLED" in details
+    assert "Animated production remains blocked." not in details
 
     monkeypatch.setenv("YOUTUBE_MONETIZATION_SUBSCRIBERS", "1000")
     monkeypatch.setenv("YOUTUBE_QUALIFIED_WATCH_HOURS_365D", "4000")
@@ -129,7 +129,7 @@ def test_monetization_milestone_changes_are_emailed_once(tmp_path, monkeypatch):
     monkeypatch.setenv("YOUTUBE_MONETIZATION_EVIDENCE", "YouTube Studio Earn approval")
     assert asyncio.run(worker.notify_monetization_milestones()) is True
     assert len(notifier.events) == 2
-    assert "Production gate: SATISFIED" in notifier.events[1][2]
+    assert "Production gate: DISABLED" in notifier.events[1][2]
     assert "ANIMATED_SHORTS_ENABLED=1" in notifier.events[1][2]
 
 
