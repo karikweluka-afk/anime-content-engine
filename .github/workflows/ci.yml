@@ -67,7 +67,7 @@ jobs:
         run: python -m compileall -q app scripts tests
 
       - name: Validate deployment scripts
-        run: bash -n deploy/oracle/install.sh deploy/gcp/startup.sh
+        run: bash -n deploy/oracle/install.sh deploy/gcp/startup.sh scripts/start_kaggle_animation_worker.sh
 
       - name: Validate configuration
         run: python scripts/validate_config.py
