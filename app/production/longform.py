@@ -30,7 +30,7 @@ class LongformEngine:
     def _probe(self, path):
         r=subprocess.run(['ffprobe','-v','error','-show_entries','format=duration','-of','default=nw=1:nk=1',str(path)],capture_output=True,text=True,check=True)
         return float(r.stdout.strip())
-    async def generate_song(self, content_id, *, title, character, anime, prompt, lyrics, duration=180):
+    async def generate_song(self, content_id, *, title, character, anime, prompt, lyrics, duration=180, original_work=False):
         out=self._dir(content_id)/'song.mp3'
         pid,res=await self.router.execute('music_generation',{'prompt':prompt,'lyrics':lyrics,'duration':duration,'output_path':str(out),'content_id':content_id,'_resource_units':1},commercial_only=True)
         if not out.exists() or out.stat().st_size < 1024: raise RuntimeError('Music provider returned invalid/empty audio')
@@ -38,7 +38,9 @@ class LongformEngine:
         generation_meta = dict(res.metadata or {})
         generation_method = generation_meta.get('generation_method', 'ai_music_model')
         instrumental = bool(generation_meta.get('instrumental', False))
-        aid=self.assets.register('music',out,license_status='commercial_ok',metadata={'provider_id':pid,'content_id':content_id,'character':character,'anime':anime,'rights_cleared':False,'rights_basis':'character_ip_review_required','third_party_content':True,'third_party_rights_cleared':False,'ai_generated':generation_method != 'original_procedural_synthesis','generation_method':generation_method,'instrumental':instrumental,'ai_realistic':False,**generation_meta})
+        original_procedural = bool(original_work) and generation_method == "original_procedural_synthesis"
+        rights_basis = "original_work_and_original_procedural_synthesis" if original_procedural else "provider_or_character_rights_review_required"
+        aid=self.assets.register('music',out,license_status='commercial_ok',metadata={'provider_id':pid,'content_id':content_id,'character':character,'anime':anime,'rights_cleared':original_procedural,'rights_basis':rights_basis,'third_party_content':not original_procedural,'third_party_rights_cleared':False,'ai_generated':generation_method != 'original_procedural_synthesis','generation_method':generation_method,'instrumental':instrumental,'ai_realistic':False,**generation_meta})
         now=datetime.now(timezone.utc).isoformat()
         with connect() as c:
             c.execute('''INSERT INTO songs(id,content_id,title,character,anime,lyrics,prompt,duration_seconds,provider_id,audio_asset_id,status,metadata_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
