@@ -83,7 +83,7 @@ def recover_completed_episode(content_id: str, story: dict[str, Any], episode_nu
     if (
         status in {"rendering", "assets_ready", "planned"}
         and manifest_state not in {"rendered", "ready_to_publish", "complete", "completed"}
-        and (manifest_state in {"assets_queued", "assets_ready", "rendering"} or render_job_id)
+        and render_job_id
     ):
         if render_job_id:
             from app.queue.queue import JobQueue
