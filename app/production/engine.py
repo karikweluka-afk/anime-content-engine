@@ -13,7 +13,7 @@ from app.production.subtitles import make_srt, timed_segments
 from app.production.visuals import build_visual_plan
 from app.production.orchestrator import ProductionOrchestrator
 from app.queue.queue import JobQueue
-from app.production.render_job import stage_render_inputs
+from app.production.render_job import stage_render_inputs, render_output_path, sha256_file
 
 
 def _scene_prompt_for_shot(scene_prompts, shot_index, shot_count):
@@ -57,6 +57,109 @@ class ProductionEngine:
         if not row:
             return None
         return json.loads(row["manifest_json"])
+
+    def finalize_render(self, *, content_id, render_job_id, render_result):
+        """Verify a completed remote render before registering or admitting it."""
+        job = self.queue.get(render_job_id)
+        if not job or job.get("type") != "render_short" or job.get("status") != "completed":
+            raise RuntimeError("Render job is missing, incomplete, or has the wrong type")
+        payload = job.get("payload") or {}
+        if str(payload.get("content_id")) != str(content_id):
+            raise RuntimeError("Render job belongs to a different content item")
+        from app.production.render_job import RenderJobContract
+        contract = RenderJobContract.from_payload(payload.get("render_contract"))
+        if contract.content_id != str(content_id):
+            raise RuntimeError("Render contract belongs to a different content item")
+        if not isinstance(render_result, dict):
+            raise ValueError("Render completion result is missing")
+        if render_result.get("artifact") != contract.output_name:
+            raise RuntimeError("Render output name does not match the immutable contract")
+        output = render_output_path(
+            self.artifact_root / str(content_id) / "renders",
+            content_id,
+            render_job_id,
+            contract.output_name,
+        )
+        if not output.is_file():
+            raise FileNotFoundError("Completed render artifact is missing from controller storage")
+        digest = sha256_file(output)
+        if digest != render_result.get("output_sha256"):
+            raise RuntimeError("Controller render artifact checksum does not match worker result")
+        if int(render_result.get("size_bytes", -1)) != output.stat().st_size:
+            raise RuntimeError("Controller render artifact size does not match worker result")
+
+        import subprocess
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(output)],
+            check=True, capture_output=True, text=True,
+        )
+        actual_duration = float(probe.stdout.strip())
+        manifest_data = self.load_manifest(content_id)
+        if not manifest_data:
+            raise RuntimeError("Production manifest is missing for completed render")
+        manifest = ProductionManifest(**manifest_data)
+        if manifest.state != ProductionState.RENDERING.value:
+            raise RuntimeError("Production manifest is not awaiting remote render finalization")
+        qa = validate_short(
+            script=manifest.narration,
+            audio_path=manifest.audio_path,
+            video_path=str(output),
+            duration=actual_duration,
+            min_seconds=max(1, contract.target_seconds - 2),
+            max_seconds=contract.target_seconds + 2,
+        )
+        manifest.video_path = str(output)
+        manifest.qa = qa | {"actual_duration": actual_duration, "sha256": digest}
+        manifest.state = ProductionState.RENDERED.value if qa["ok"] else ProductionState.FAILED.value
+        manifest.metadata.update({
+            "render_job_id": render_job_id,
+            "render_output_sha256": digest,
+            "render_worker_result": render_result,
+        })
+        self._save_manifest(manifest)
+
+        # The render proves media integrity, not commercial rights or platform
+        # compliance. Those remain explicitly unverified until automated
+        # evidence-producing checks pass.
+        self.assets.register(
+            "video", output, license_status="requires_review",
+            metadata={
+                "content_id": content_id,
+                "render_job_id": render_job_id,
+                "sha256": digest,
+                "rights_cleared": False,
+                "third_party_content": True,
+                "third_party_rights_cleared": False,
+                "rights_basis": "render_integrity_only_rights_not_verified",
+            },
+        )
+        with database.connect() as conn:
+            row = conn.execute(
+                "SELECT metadata_json FROM content_items WHERE id=?", (content_id,)
+            ).fetchone()
+            meta = json.loads(row["metadata_json"] or "{}") if row else {}
+            meta.update({
+                "copyright_status": "unverified",
+                "copyright_scan_status": "requires_review",
+                "policy_status": "requires_review",
+                "audience_classification": "unknown",
+                "audience_classification_status": "requires_review",
+                "safety_scan_status": "requires_review",
+                "ai_generated_media": True,
+                "ai_disclosure_required": True,
+                "ai_disclosure_status": "requires_review",
+                "contains_synthetic_media": True,
+                "human_review_required": False,
+                "render_integrity": {"sha256": digest, "size_bytes": output.stat().st_size},
+            })
+            conn.execute(
+                "UPDATE content_items SET status=?,metadata_json=?,updated_at=datetime('now') WHERE id=?",
+                ("ready_to_publish" if qa["ok"] else "failed", json.dumps(meta, sort_keys=True), content_id),
+            )
+        if not qa["ok"]:
+            raise RuntimeError("Final media QA failed: " + "; ".join(qa["errors"]))
+        return manifest.to_dict()
 
     async def produce_short(self, content_id, narration, *, target_seconds=50, voice="default", visual_prompt=None, visual_prompts=None, motion=False, animation_scenes=None):
         out_dir = self.orchestrator._safe_content_dir(content_id)
