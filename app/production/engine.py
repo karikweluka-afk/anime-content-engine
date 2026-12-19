@@ -103,8 +103,11 @@ class ProductionEngine:
         if not manifest_data:
             raise RuntimeError("Production manifest is missing for completed render")
         manifest = ProductionManifest(**manifest_data)
-        if manifest.state != ProductionState.RENDERING.value:
-            raise RuntimeError("Production manifest is not awaiting remote render finalization")
+        if manifest.state not in {ProductionState.RENDERING.value, ProductionState.RENDERED.value}:
+            raise RuntimeError("Production manifest is not eligible for remote render finalization")
+        if manifest.state == ProductionState.RENDERED.value and manifest.video_path:
+            if Path(manifest.video_path).resolve() != output.resolve():
+                raise RuntimeError("Previously finalized manifest points to a different render artifact")
         qa = validate_short(
             script=manifest.narration,
             audio_path=manifest.audio_path,
