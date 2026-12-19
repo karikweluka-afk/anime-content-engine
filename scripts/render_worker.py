@@ -144,10 +144,20 @@ async def main() -> None:
         import torch
     except ImportError as exc:
         raise SystemExit("GPU worker requires CUDA-enabled PyTorch.") from exc
-    if not torch.cuda.is_available() or torch.cuda.device_count() < 1:
+    if not torch.cuda.is_available() or torch.cuda.device_count() != 1:
         raise SystemExit("GPU worker refused to start: selected CUDA GPU unavailable.")
     if os.getenv("ACE_ANIMATION_VIDEO_CODEC", "h264_nvenc").lower() != "h264_nvenc":
         raise SystemExit("GPU worker requires h264_nvenc; CPU fallback is disabled.")
+    nvenc = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+         "-i", "color=c=black:s=64x64:r=1", "-frames:v", "1",
+         "-c:v", "h264_nvenc", "-f", "null", "-"],
+        capture_output=True, text=True,
+    )
+    if nvenc.returncode:
+        raise SystemExit("GPU worker refused to start: NVENC smoke test failed: " + nvenc.stderr[-1000:])
+    print("Animation CUDA device:", torch.cuda.get_device_name(0))
+    print("Animation NVENC smoke test: passed")
     controller_url = os.environ["ACE_CONTROLLER_URL"]
     api_key = os.environ["ACE_API_KEY"]
     classes = tuple(
