@@ -481,15 +481,31 @@ async def test_animated_episode_can_be_scheduled_after_ypp_approval_without_a_pa
 
 
 @pytest.mark.asyncio
-async def test_animated_episode_is_not_queued_before_ypp_milestones(monkeypatch):
+@pytest.mark.asyncio
+async def test_animated_episode_queues_without_ypp_milestones(monkeypatch, tmp_path):
     from app.queue.queue import JobQueue
     from app.workflow.handlers import Workflow
+    from app.animation.comedy_series import AnimationBudget
     monkeypatch.setenv("ANIMATED_SHORTS_ENABLED", "1")
-    monkeypatch.delenv("YOUTUBE_YPP_AD_REVENUE_APPROVED", raising=False)
-    monkeypatch.setattr(JobQueue, "enqueue", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not enqueue")))
+    for key in (
+        "YOUTUBE_MONETIZATION_SUBSCRIBERS",
+        "YOUTUBE_QUALIFIED_WATCH_HOURS_365D",
+        "YOUTUBE_QUALIFIED_SHORTS_VIEWS_90D",
+        "YOUTUBE_YPP_AD_REVENUE_APPROVED",
+        "YOUTUBE_SHORTS_ADS_MODULE_ACCEPTED",
+        "YOUTUBE_MONETIZATION_EVIDENCE",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(
+        "app.animation.comedy_series.AnimationBudget",
+        lambda: AnimationBudget(tmp_path / "finance.sqlite3"),
+    )
+    monkeypatch.setattr(JobQueue, "enqueue", lambda self, *args, **kwargs: "free-episode-job")
     result = await Workflow.plan_animated_comedy(object(), {"payload": {}})
-    assert result["status"] == "blocked_monetization_milestones"
-    assert result["milestones"]["enabled"] is False
+    assert result["status"] == "queued"
+    assert result["job_id"] == "free-episode-job"
+    assert result["budget"]["monetized"] is False
+    assert result["budget"]["paid_generation_enabled"] is False
 
 def test_free_only_router_cools_down_retryable_provider_failures(tmp_path, monkeypatch):
     import asyncio
