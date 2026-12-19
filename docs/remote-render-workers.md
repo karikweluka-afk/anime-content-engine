@@ -60,3 +60,24 @@ automated media QA before it registers the video asset. Publication remains
 blocked unless the independent automated rights, copyright, policy, audience,
 safety, and synthetic-media evidence checks all pass. No human approval route
 or reviewer queue is part of the API.
+
+## Automated publication evidence
+
+Before admission, the controller runs deterministic local evidence production:
+
+- Text-risk rules populate policy and safety results. A flagged item is held.
+- Original-work status is accepted only when the content is marked original and
+  every linked production asset has verified commercial rights with no uncleared
+  third-party use.
+- Third-party material without per-use rights evidence remains held.
+- Synthetic-media uploads set YouTube's `containsSyntheticMedia` declaration.
+- Audience classification must be explicit. Set
+  `YOUTUBE_AUDIENCE_CLASSIFICATION=made_for_kids` or
+  `YOUTUBE_AUDIENCE_CLASSIFICATION=not_made_for_kids` after determining the
+  channel's intended audience; there is no guessed default.
+
+The local text-risk rules are a conservative pre-upload screen, not a guarantee
+of YouTube Community Guidelines compliance. The public YouTube Data API does
+not provide a pre-publication Content ID clearance result. Content relying on
+third-party copyrighted source material therefore remains held until valid
+rights evidence is recorded; the pipeline does not invent a clearance result.
