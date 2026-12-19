@@ -36,7 +36,7 @@ class MusicPipeline:
         text = result.output if isinstance(result.output, str) else json.dumps(result.output)
         return text.strip()
 
-    async def create_song(self, profile: CharacterProfile, *, lyrics, title=None, duration=180, content_id=None):
+    async def create_song(self, profile: CharacterProfile, *, lyrics, title=None, duration=180, content_id=None, original_work=False):
         self.characters.upsert(profile)
         brief = self.director.brief(profile, title, duration)
         cid = content_id or ("music-" + uuid.uuid4().hex)
@@ -46,6 +46,6 @@ class MusicPipeline:
             musical_prompt += "\nPerformance learnings:\n" + "\n".join(f"- {item}" for item in guidance)
         result = await self.engine.generate_song(
             cid, title=brief["title"], character=profile.character, anime=profile.anime,
-            prompt=musical_prompt, lyrics=lyrics, duration=duration,
+            prompt=musical_prompt, lyrics=lyrics, duration=duration, original_work=original_work,
         )
         return {**brief, **result, "feedback_guidance": guidance}
