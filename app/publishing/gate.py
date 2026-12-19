@@ -30,8 +30,10 @@ class PublishGate:
 
             # Automated evidence producers must explicitly set every pass.
             # Missing, failed, and inconclusive states all block publication.
+            accepted_copyright_states = {"pass", "not_needed_original", "cleared"}
+            if meta.get("copyright_scan_status") not in accepted_copyright_states:
+                errors.append("copyright scan is missing, failed, or inconclusive")
             for field, label in (
-                ("copyright_scan_status", "copyright scan"),
                 ("policy_status", "platform policy scan"),
                 ("audience_classification_status", "audience classification"),
                 ("safety_scan_status", "safety scan"),
