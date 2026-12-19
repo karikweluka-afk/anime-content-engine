@@ -99,6 +99,7 @@ class RenderJobContract:
         payload = asdict(self)
         payload["visual_names"] = list(self.visual_names)
         payload["visual_sha256"] = list(self.visual_sha256)
+        payload["visual_durations"] = list(self.visual_durations)
         return payload
 
     @classmethod
