@@ -417,7 +417,7 @@ def test_completed_episode_recovers_story_continuity_after_crash(tmp_path, monke
     }
     metadata = {
         "title": episode["title"], "episode": episode,
-        "production": {"video_path": str(video), "qa": {"ok": True}},
+        "episode_number": 1, "production": {"state": "rendered", "video_path": str(video), "qa": {"ok": True}},
     }
     with database.connect() as db:
         db.execute(
