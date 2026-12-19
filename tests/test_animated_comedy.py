@@ -472,10 +472,15 @@ async def test_animated_episode_can_be_scheduled_after_ypp_approval_without_a_pa
     monkeypatch.setenv("YOUTUBE_YPP_AD_REVENUE_APPROVED", "1")
     monkeypatch.setenv("YOUTUBE_SHORTS_ADS_MODULE_ACCEPTED", "1")
     monkeypatch.setenv("YOUTUBE_MONETIZATION_EVIDENCE", "YouTube Studio Earn approval record")
-    monkeypatch.setattr(JobQueue, "enqueue", lambda self, *args, **kwargs: "free-episode-job")
+    queued = {}
+    monkeypatch.setattr(
+        JobQueue, "enqueue",
+        lambda self, *args, **kwargs: (queued.update(kwargs) or "free-episode-job"),
+    )
     result = await Workflow.plan_animated_comedy(object(), {"payload": {}})
     assert result["status"] == "queued"
     assert result["job_id"] == "free-episode-job"
+    assert queued["compute_class"] == "light"
     assert result["budget"]["monetized"] is False
     assert result["budget"]["paid_generation_enabled"] is False
 
