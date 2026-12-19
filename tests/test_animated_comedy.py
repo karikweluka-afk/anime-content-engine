@@ -616,3 +616,43 @@ def test_every_character_is_configured_for_a_sealed_mask():
     frame = render_frame(scene, 0.5, width=320, height=568)
     assert frame.size == (320, 568)
 
+
+
+def test_in_progress_episode_is_recovered_without_generating_a_duplicate(tmp_path, monkeypatch):
+    import json
+    from app.database import database
+    from app.database.database import initialize
+    from app.animation.episode_store import recover_completed_episode
+    from app.queue.queue import JobQueue
+
+    db_path = tmp_path / "in-progress.sqlite3"
+    monkeypatch.setattr(database, "DEFAULT_DB", db_path)
+    monkeypatch.setenv("ANIMATION_STORY_BIBLE", str(tmp_path / "story.json"))
+    initialize(db_path)
+    episode = {"title": "The Warden's Debt", "continuity_update": {"open_threads": ["The sealed gate"]}}
+    q = JobQueue()
+    render_id = q.enqueue(
+        "render_animation", {"content_id": "animated-comedy-00003"},
+        compute_class="heavy",
+    )
+    with database.connect() as db:
+        db.execute(
+            """INSERT INTO content_items(id,type,title,status,priority,spoiler_level,metadata_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?,?)""",
+            ("animated-comedy-00003", "animated_comedy_short", episode["title"], "rendering",
+             75, 0, json.dumps({
+                 "episode": episode, "episode_number": 3,
+                 "production": {"state": "rendering", "render_job_id": render_id},
+             }), "2026-01-01", "2026-01-01"),
+        )
+        db.execute(
+            "INSERT INTO production_manifests(content_id,manifest_json,updated_at) VALUES(?,?,?)",
+            ("animated-comedy-00003", json.dumps({"state": "rendering"}), "2026-01-01"),
+        )
+    story = json.loads(json.dumps(DEFAULT_STORY))
+    story["continuity"]["episode_number"] = 2
+    result = recover_completed_episode("animated-comedy-00003", story, 3)
+    assert result["status"] == "rendering"
+    assert result["render_job_id"] == render_id
+    assert result["recovered_existing"] is True
+    assert not (tmp_path / "story.json").exists()
