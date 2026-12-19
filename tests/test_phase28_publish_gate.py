@@ -169,3 +169,47 @@ def test_manual_review_api_is_not_exposed_and_missing_evidence_stays_blocked(tmp
     result = PublishGate().check("review-blocked", video)
     assert result["ok"] is False
     assert any("platform policy scan" in error for error in result["errors"])
+
+
+def test_automated_evidence_producer_admits_original_local_animation(tmp_path, monkeypatch):
+    setup(tmp_path)
+    monkeypatch.setenv("YOUTUBE_AUDIENCE_CLASSIFICATION", "not_made_for_kids")
+    video = tmp_path / "original-animation.mp4"
+    video.write_bytes(b"verified-rendered-video")
+    insert_content("original-animation", kind="animated_comedy_short", metadata={
+        "original_work": True,
+        "third_party_content": False,
+        "copyright_status": "pending",
+        "copyright_scan_status": "pending",
+        "policy_status": "pending",
+        "audience_classification": "unknown",
+        "audience_classification_status": "pending",
+        "safety_scan_status": "pending",
+        "ai_generated_media": True,
+        "ai_disclosure_required": True,
+        "ai_disclosure_status": "pending",
+        "contains_synthetic_media": True,
+        "human_review_required": False,
+        "narration": "The masked knight enters the ruined cathedral as the siege begins.",
+    })
+    with database.connect() as conn:
+        conn.execute(
+            "INSERT INTO assets(id,asset_type,uri,license_status,metadata_json,created_at) "
+            "VALUES(?,?,?,?,?,datetime('now'))",
+            ("original-animation-video", "video", str(video), "commercial_ok",
+             json.dumps({"content_id": "original-animation", "rights_cleared": True,
+                         "third_party_content": False})),
+        )
+    result = PublishGate().check("original-animation", video)
+    assert result["ok"] is True
+    with database.connect() as conn:
+        meta = json.loads(conn.execute(
+            "SELECT metadata_json FROM content_items WHERE id='original-animation'"
+        ).fetchone()["metadata_json"])
+    assert meta["copyright_status"] == "original"
+    assert meta["copyright_scan_status"] == "not_needed_original"
+    assert meta["policy_status"] == "pass"
+    assert meta["safety_scan_status"] == "pass"
+    assert meta["audience_classification"] == "not_made_for_kids"
+    assert meta["ai_disclosed"] is True
+    assert meta["ai_disclosure_status"] == "pass"
