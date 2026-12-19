@@ -184,17 +184,11 @@ Example profile request:
 }
 ```
 
-### Human review and publication
+### Automated publishing policy
 
-Chapter/episode summaries and character-inspired music are held for human rights review before upload. Character names, source-series references, manga/anime plot expression, generated likenesses, and artwork can raise copyright, trademark, likeness, or derivative-work questions. A provider's commercial-use terms do not grant rights to an anime character or franchise.
+The current production target is automatic publication after automated rights/provenance, copyright, YouTube policy, audience-classification, synthetic-media disclosure, media-integrity and quality gates pass. No manual approval or reviewer identity is required. A failed or inconclusive check holds the item and prevents upload. Provider commercial-use terms do not grant rights to third-party characters or franchise material; the system must record actual asset provenance and a defensible rights basis.
 
-- `GET /review/pending` — list completed releases waiting for human review.
-- `POST /review/{content_id}` — approve, reject, or hold a release. Approval requires a reviewer, an explicit audience classification, a rights status (`original` or `cleared`), and a meaningful rights-evidence note. If realistic altered/synthetic content requires disclosure, approval also requires that disclosure to be confirmed.
-- `GET /review/publications/stuck` — inspect uploads whose final YouTube outcome is uncertain.
-- `POST /review/publications/{content_id}/reconcile` — confirm an ambiguous upload as completed (with its YouTube video ID) or confirm it was not uploaded and safely queue a retry.
-
-An approval is a recorded human attestation, not legal verification by the engine. Only approve material when you have a defensible basis for the rights and platform-policy decisions. A provider's commercial-use terms do not grant rights to third-party characters or franchises.
-
+**Migration note:** the legacy `/review/*` API routes and review-oriented code may still exist in this repository. They are not part of the intended automated release path and must not be used as a mandatory approval gate. Their removal or deactivation is a separate code migration, not something this README update claims has already happened. See [current production architecture](docs/current-production-architecture.md).
 
 ## Optional image-generation provider
 
@@ -225,23 +219,6 @@ curl http://127.0.0.1:8080/health
 ```
 
 This installer is a deployment artifact only; it does not change a running server until you execute it.
-
-
-Human review example:
-
-```json
-{
-  "decision": "approve",
-  "reviewer": "channel-owner",
-  "notes": "Reviewed script, visuals, audience classification and source provenance.",
-  "rights_status": "original",
-  "rights_evidence": "Describe why this release is original or identify the actual license/permission.",
-  "audience_classification": "not_made_for_kids",
-  "privacy_status": "private",
-  "ai_disclosure_required": false,
-  "ai_disclosed": false
-}
-```
 
 
 ## No-quota media fallbacks
