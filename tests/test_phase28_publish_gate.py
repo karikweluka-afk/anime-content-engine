@@ -213,3 +213,42 @@ def test_automated_evidence_producer_admits_original_local_animation(tmp_path, m
     assert meta["audience_classification"] == "not_made_for_kids"
     assert meta["ai_disclosed"] is True
     assert meta["ai_disclosure_status"] == "pass"
+
+
+@pytest.mark.asyncio
+async def test_automatic_recheck_enqueues_publication_when_evidence_passes(tmp_path, monkeypatch):
+    from app.queue.queue import JobQueue
+    from app.workflow.handlers import Workflow
+
+    setup(tmp_path)
+    video = tmp_path / "recheck-ready.mp4"
+    video.write_bytes(b"verified video")
+    insert_content("recheck-ready", metadata={"human_review_required": False})
+    with database.connect() as conn:
+        conn.execute(
+            "INSERT INTO assets(id,asset_type,uri,license_status,metadata_json,created_at) "
+            "VALUES(?,?,?,?,?,datetime('now'))",
+            ("recheck-video", "video", str(video), "commercial_ok",
+             json.dumps({"content_id": "recheck-ready", "rights_cleared": True})),
+        )
+
+    class PassingGate:
+        def check(self, content_id, path):
+            assert content_id == "recheck-ready"
+            assert Path(path).is_file()
+            return {"ok": True, "errors": []}
+
+    workflow = Workflow.__new__(Workflow)
+    workflow.publisher = object()
+    workflow.publish_gate = PassingGate()
+    queued = {}
+    monkeypatch.setattr(
+        JobQueue, "enqueue",
+        lambda self, *args, **kwargs: (queued.update(kwargs) or "publication-recheck-job"),
+    )
+    result = await workflow.recheck_held_publications({"payload": {}})
+    assert result["queued"] == [{
+        "content_id": "recheck-ready", "job_id": "publication-recheck-job",
+    }]
+    assert queued["compute_class"] == "light"
+    assert queued["idempotency_key"] == "publish-youtube:recheck-ready:attempt:1"
