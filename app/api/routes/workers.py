@@ -242,7 +242,7 @@ async def upload_artifact(
             "SELECT 1 FROM compute_nodes WHERE node_id=? AND healthy=1", (node_id,)
         ).fetchone()
         job = conn.execute(
-            """SELECT status,worker_id,lease_token,lease_until,payload_json FROM jobs
+            """SELECT type,status,worker_id,lease_token,lease_until,payload_json FROM jobs
                WHERE id=? AND lease_until>?""",
             (job_id, datetime.now(timezone.utc).isoformat()),
         ).fetchone()
@@ -265,7 +265,7 @@ async def upload_artifact(
         raise HTTPException(status_code=400, detail="Invalid filename")
     if job_payload.get("render_contract") is None or job_payload.get("render_contract", {}).get("output_name") != safe_name:
         raise HTTPException(status_code=403, detail="Filename is not the output declared by this render job")
-    if job.get("type") != "render_short":
+    if job["type"] != "render_short":
         raise HTTPException(status_code=403, detail="Only render jobs may upload render artifacts")
     try:
         max_bytes = int(os.getenv("ACE_MAX_ARTIFACT_BYTES", str(512 * 1024 * 1024)))
