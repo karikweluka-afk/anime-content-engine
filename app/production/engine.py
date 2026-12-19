@@ -270,6 +270,11 @@ class ProductionEngine:
                 ),
                 compute_class="heavy",
             )
+            with database.connect() as conn:
+                conn.execute(
+                    "UPDATE content_items SET status=?,updated_at=datetime('now') WHERE id=?",
+                    (ProductionState.RENDERING.value, content_id),
+                )
             return {
                 "content_id": content_id,
                 "state": ProductionState.RENDERING.value,
@@ -381,6 +386,11 @@ class ProductionEngine:
                 ),
                 compute_class="heavy",
             )
+            with database.connect() as conn:
+                conn.execute(
+                    "UPDATE content_items SET status=?,updated_at=datetime('now') WHERE id=?",
+                    (ProductionState.RENDERING.value, content_id),
+                )
             unique_visuals = len(set(visual_paths))
             return {
                 "content_id": content_id,
