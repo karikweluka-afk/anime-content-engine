@@ -49,7 +49,22 @@ class YouTubeSafetyGate:
                 return {"ok": False, "errors": ["content item does not exist"], "warnings": [], "flags": []}
             meta = json.loads(item["metadata_json"] or "{}")
 
-            combined_text = " ".join(str(meta.get(k, "")) for k in ("narration", "lyrics", "title", "description"))
+            episode = meta.get("episode") if isinstance(meta.get("episode"), dict) else {}
+            scene_text = " ".join(
+                str(scene.get(key) or "")
+                for scene in (episode.get("scenes") or [])
+                if isinstance(scene, dict)
+                for key in ("action", "dialogue", "visual_prompt")
+            )
+            combined_text = " ".join([
+                str(item["title"] or ""),
+                *(str(meta.get(k) or "") for k in (
+                    "narration", "lyrics", "title", "description", "youtube_title",
+                )),
+                str(episode.get("narration") or ""),
+                str(episode.get("logline") or ""),
+                scene_text,
+            ])
             text_risks = scan_text_policy(combined_text)
             if text_risks:
                 errors.append("policy scanner flagged high-risk content: " + ", ".join(text_risks))
@@ -61,7 +76,7 @@ class YouTubeSafetyGate:
             if rights not in {"original", "cleared"}:
                 errors.append("copyright status is not verified as original or cleared")
                 flags.append("copyright_unverified")
-            if meta.get("copyright_scan_status") not in {"not_needed_original", "cleared"}:
+            if meta.get("copyright_scan_status") not in {"pass", "not_needed_original", "cleared"}:
                 errors.append("copyright scan/clearance status is not verified")
                 flags.append("copyright_scan_unverified")
             if meta.get("third_party_content", False) and not meta.get("third_party_rights_cleared", False):

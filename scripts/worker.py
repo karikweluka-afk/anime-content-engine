@@ -19,6 +19,11 @@ async def main():
     )
     if channel_id and oauth_ready:
         scheduler.register_interval('analytics-daily', 'collect_analytics', {'channel_id': channel_id}, int(os.getenv('ANALYTICS_POLL_SECONDS', '43200')), priority=40)
+    if oauth_ready:
+        scheduler.register_interval(
+            "publication-evidence-recheck", "recheck_held_publications", {},
+            int(os.getenv("PUBLICATION_RECHECK_SECONDS", "3600")), priority=55,
+        )
     scheduler.register_interval('content-planner', 'plan_content', {'limit': 20}, int(os.getenv('PLANNER_POLL_SECONDS', '1800')), priority=85)
     if os.getenv("ANIMATED_SHORTS_ENABLED", "0") == "1":
         scheduler.register_interval("animated-comedy-daily", "plan_animated_comedy", {}, int(os.getenv("ANIMATED_SHORTS_POLL_SECONDS", "86400")), priority=65)
@@ -61,7 +66,6 @@ async def main():
                 pass
 
     await worker.notify_configuration_changes()
-    await worker.notify_monetization_milestones()
     task = asyncio.create_task(tick())
     try:
         await worker.run_forever()

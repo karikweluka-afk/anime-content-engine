@@ -24,7 +24,7 @@ class Worker:
         self.stale_minutes = max(1, int(stale_minutes))
         import os, socket
         self.worker_id = worker_id or f'{socket.gethostname()}-{os.getpid()}'
-        self.compute_classes = tuple(compute_classes or ('light','heavy','music','gpu'))
+        self.compute_classes = tuple(compute_classes or ('light', 'music'))
         self._last_recovery = 0
         self._node_registered = False
         if notifier is None:
@@ -173,7 +173,8 @@ class Worker:
             from app.infrastructure.compute_pool import ComputeNode, upsert_node
             from app.infrastructure.preflight import probe_host
             probe = probe_host()
-            classes = tuple(x.strip() for x in os.getenv("COMPUTE_CLASSES", ",".join(self.compute_classes)).split(",") if x.strip())
+            # Local worker capabilities are constructor-controlled; remote-worker environment variables must not widen Oracle capacity.
+            classes = self.compute_classes
             node = ComputeNode(self.worker_id, max(1, probe.cpu_count), (probe.memory_mb or 1024) / 1024, classes, persistent=os.getenv("COMPUTE_PERSISTENT", "1") == "1", burst=os.getenv("COMPUTE_BURST", "0") == "1", max_heavy_jobs=1)
             upsert_node(node)
             self._node_registered = True

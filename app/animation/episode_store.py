@@ -35,10 +35,10 @@ def save_story_continuity(story: dict[str, Any], episode: dict[str, Any], episod
 
 
 def recover_completed_episode(content_id: str, story: dict[str, Any], episode_number: int, budget=None):
-    """Recover a rendered episode even if the worker died before content metadata was finalized."""
+    """Recover queued or rendered episodes without generating a duplicate episode."""
     with connect() as db:
         row = db.execute(
-            "SELECT id,title,status,metadata_json FROM content_items WHERE id=?",
+            "SELECT id,title,status,type,metadata_json FROM content_items WHERE id=?",
             (str(content_id),),
         ).fetchone()
         manifest_row = db.execute(
@@ -52,48 +52,79 @@ def recover_completed_episode(content_id: str, story: dict[str, Any], episode_nu
     metadata = json.loads(row["metadata_json"] or "{}")
     episode = metadata.get("episode")
     production = metadata.get("production") if isinstance(metadata.get("production"), dict) else {}
+    manifest = {}
+    if manifest_row:
+        manifest = json.loads(manifest_row["manifest_json"] or "{}")
+        # The manifest is authoritative for render completion fields; retain
+        # the script runner's queue identifiers and story metadata.
+        production = {**production, **manifest}
 
     if status == "published":
         video_path = production.get("video_path")
         if not video_path or not Path(video_path).is_file():
-            raise RuntimeError("Episode is already published but its production manifest is missing; reconcile manually")
+            raise RuntimeError("Episode is already published but its production artifact is missing; refusing regeneration")
         raise RuntimeError("Episode is already published; refusing to regenerate or overwrite it")
 
-    # ProductionEngine persists the manifest before the script runner updates
-    # content_items. Recover from that durable record if the process died in
-    # the narrow interval between render completion and metadata finalization.
-    if manifest_row:
-        manifest = json.loads(manifest_row["manifest_json"] or "{}")
-        if not production:
-            production = manifest
-    else:
-        manifest = production
+    render_job_id = (
+        (metadata.get("production") or {}).get("render_job_id")
+        if isinstance(metadata.get("production"), dict) else None
+    )
+    render_job_id = render_job_id or (manifest.get("metadata") or {}).get("render_job_id")
+    if not render_job_id:
+        with connect() as db:
+            queued = db.execute(
+                "SELECT id FROM jobs WHERE type IN ('render_animation','render_short') "
+                "AND json_extract(payload_json,'$.content_id')=? ORDER BY created_at DESC LIMIT 1",
+                (str(content_id),),
+            ).fetchone()
+        render_job_id = queued["id"] if queued else None
+    manifest_state = str(production.get("state") or "").lower()
 
-    if status not in {"review_required", "ready_to_publish", "planned", "rendering", "assets_ready"}:
+    if (
+        status in {"rendering", "assets_ready", "planned"}
+        and manifest_state not in {"rendered", "ready_to_publish", "complete", "completed"}
+        and render_job_id
+    ):
+        if render_job_id:
+            from app.queue.queue import JobQueue
+            render_job = JobQueue().get(render_job_id)
+            if render_job and render_job.get("status") == "failed":
+                return {
+                    "content_id": str(content_id), "episode": int(episode_number),
+                    "status": "failed", "render_job_id": render_job_id,
+                    "recovered_existing": True,
+                }
+        return {
+            "content_id": str(content_id), "episode": int(episode_number),
+            "status": "rendering", "render_job_id": render_job_id,
+            "recovered_existing": True,
+        }
+
+    if status not in {"ready_to_publish", "rendering", "assets_ready", "planned"}:
         return None
     video_path = production.get("video_path")
     qa = production.get("qa") if isinstance(production.get("qa"), dict) else {}
-    manifest_state = str(production.get("state") or "").lower()
-    completed_state = manifest_state in {"ready_to_publish", "rendered", "complete", "completed"} or (status in {"review_required", "ready_to_publish"} and bool(production))
+    completed_state = manifest_state in {"rendered", "ready_to_publish", "complete", "completed"}
     if (not isinstance(episode, dict) or not video_path or not Path(video_path).is_file()
             or qa.get("ok") is not True or not completed_state):
         return None
 
-    # Persist recovery state before updating the story bible, so a second crash
-    # remains idempotent and the next run will not regenerate the episode.
+    episode_number = int(metadata.get("episode_number", episode_number))
+    current_number = int((story.get("continuity") or {}).get("episode_number", 0))
+    if episode_number == current_number + 1:
+        save_story_continuity(story, episode, episode_number)
+    elif episode_number > current_number + 1:
+        raise RuntimeError("Episode continuity has a gap; refusing to skip missing episodes")
+
     metadata["production"] = production
-    metadata["human_review_required"] = True
-    metadata["copyright_status"] = metadata.get("copyright_status", "unverified")
-    metadata["copyright_scan_status"] = metadata.get("copyright_scan_status", "requires_review")
-    metadata["third_party_rights_cleared"] = False if metadata.get("third_party_content", True) else metadata.get("third_party_rights_cleared", False)
+    metadata["human_review_required"] = False
     with connect() as db:
         db.execute(
-            "UPDATE content_items SET status='review_required',metadata_json=?,updated_at=datetime('now') WHERE id=?",
+            "UPDATE content_items SET status='ready_to_publish',metadata_json=?,updated_at=datetime('now') WHERE id=?",
             (json.dumps(metadata, ensure_ascii=False, sort_keys=True), str(content_id)),
         )
-    save_story_continuity(story, episode, int(episode_number))
     return {
         "content_id": str(content_id), "title": row["title"] or episode.get("title", ""),
-        "episode": int(episode_number), "status": "review_required", "recovered_existing": True,
+        "episode": episode_number, "status": "ready_to_publish", "recovered_existing": True,
         "production": production, "budget": budget.snapshot() if budget is not None else None,
     }

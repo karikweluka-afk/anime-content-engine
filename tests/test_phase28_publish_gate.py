@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import pytest
 from app.database import database
 from app.publishing.gate import PublishGate
 from app.youtube.publisher import PublicationStore, PublishResult
@@ -17,7 +18,7 @@ def insert_content(content_id, status='ready_to_publish', kind='music_longform',
 
 
 def test_publish_gate_accepts_ready_commercial_content(tmp_path):
-    setup(tmp_path); insert_content('c1', metadata={'copyright_status':'original','copyright_scan_status':'not_needed_original','third_party_content':False,'policy_status':'pass','audience_classification':'not_made_for_kids','ai_disclosure_required':False,'human_review_required':False,'human_review':{'decision':'approved'}})
+    setup(tmp_path); insert_content('c1', metadata={'copyright_status':'original','copyright_scan_status':'not_needed_original','third_party_content':False,'policy_status':'pass','audience_classification':'not_made_for_kids','audience_classification_status':'pass','safety_scan_status':'pass','ai_generated_media':False,'ai_disclosure_required':False,'human_review_required':False})
     video=tmp_path/'video.mp4'; video.write_bytes(b'video')
     with database.connect() as c:
         c.execute("INSERT INTO assets(id,asset_type,uri,license_status,metadata_json,created_at) VALUES(?,?,?,?,?,datetime('now'))",
@@ -109,9 +110,11 @@ def test_duplicate_asset_rights_are_scoped_to_each_content_use(tmp_path):
         "third_party_content": False,
         "policy_status": "pass",
         "audience_classification": "not_made_for_kids",
+        "audience_classification_status": "pass",
+        "safety_scan_status": "pass",
+        "ai_generated_media": False,
         "ai_disclosure_required": False,
         "human_review_required": False,
-        "human_review": {"decision": "approved"},
     }
     insert_content("rights-safe", metadata=safe_meta)
     insert_content("rights-review", metadata=safe_meta)
@@ -132,80 +135,121 @@ def test_duplicate_asset_rights_are_scoped_to_each_content_use(tmp_path):
     assert blocked["ok"] is False
     assert any("commercially cleared for this content use" in error for error in blocked["errors"])
 
-def test_human_review_clears_only_the_reviewed_content_asset_use(tmp_path, monkeypatch):
+def test_manual_review_api_is_not_exposed_and_missing_evidence_stays_blocked(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from app.main import app
 
     setup(tmp_path)
     monkeypatch.setenv("ACE_API_KEY", "review-secret")
-    video = tmp_path / "reviewed.mp4"
+    video = tmp_path / "review-blocked.mp4"
     video.write_bytes(b"rendered video")
-    insert_content("reviewed-item", status="ready_to_publish", kind="animated_comedy_short",
-                   metadata={"human_review_required": True, "copyright_status": "unverified",
-                             "copyright_scan_status": "requires_review", "third_party_content": True,
-                             "third_party_rights_cleared": False, "policy_status": "requires_review",
-                             "audience_classification": "not_made_for_kids", "ai_disclosure_required": False})
+    insert_content("review-blocked", metadata={
+        "copyright_status": "original",
+        "copyright_scan_status": "not_needed_original",
+        "third_party_content": False,
+        "policy_status": "requires_review",
+        "audience_classification": "not_made_for_kids",
+        "audience_classification_status": "pass",
+        "safety_scan_status": "pass",
+        "ai_generated_media": False,
+        "ai_disclosure_required": False,
+        "human_review_required": False,
+    })
     with database.connect() as conn:
         conn.execute(
-            "INSERT INTO production_manifests(content_id,manifest_json,updated_at) VALUES(?,?,datetime('now'))",
-            ("reviewed-item", json.dumps({"video_path": str(video)})),
+            "INSERT INTO assets(id,asset_type,uri,license_status,metadata_json,created_at) "
+            "VALUES(?,?,?,?,?,datetime('now'))",
+            ("review-blocked-video", "video", str(video), "commercial_ok",
+             json.dumps({"content_id": "review-blocked", "rights_cleared": True})),
         )
-        conn.execute(
-            "INSERT INTO assets(id,asset_type,uri,license_status,metadata_json,created_at) VALUES(?,?,?,?,?,datetime('now'))",
-            ("shared-review-asset", "video", str(video), "requires_review", json.dumps({
-                "content_id": "reviewed-item",
-                "content_ids": ["reviewed-item", "other-content"],
-                "rights_cleared": False,
-                "third_party_content": True,
-                "third_party_rights_cleared": False,
-                "content_rights": {
-                    "reviewed-item": {"license_status": "requires_review", "rights_cleared": False,
-                                      "third_party_content": True, "third_party_rights_cleared": False},
-                    "other-content": {"license_status": "requires_review", "rights_cleared": False,
-                                      "third_party_content": True, "third_party_rights_cleared": False},
-                },
-            })),
-        )
-
     with TestClient(app) as client:
-        response = client.post("/review/reviewed-item", headers={"X-API-Key": "review-secret"}, json={
+        assert client.get("/review/pending").status_code == 404
+        assert client.post("/review/review-blocked", json={
             "decision": "approve", "reviewer": "operator",
-            "notes": "Rights evidence reviewed and retained.",
-            "rights_status": "cleared",
-            "rights_evidence": "Verified licence and permission evidence retained in project records.",
-            "audience_classification": "not_made_for_kids",
-            "privacy_status": "private",
-            "ai_disclosure_required": False,
-            "ai_disclosed": False,
-        })
-    assert response.status_code == 200
+        }).status_code == 404
+    result = PublishGate().check("review-blocked", video)
+    assert result["ok"] is False
+    assert any("platform policy scan" in error for error in result["errors"])
 
+
+def test_automated_evidence_producer_admits_original_local_animation(tmp_path, monkeypatch):
+    setup(tmp_path)
+    monkeypatch.setenv("YOUTUBE_AUDIENCE_CLASSIFICATION", "not_made_for_kids")
+    video = tmp_path / "original-animation.mp4"
+    video.write_bytes(b"verified-rendered-video")
+    insert_content("original-animation", kind="animated_comedy_short", metadata={
+        "original_work": True,
+        "third_party_content": False,
+        "copyright_status": "pending",
+        "copyright_scan_status": "pending",
+        "policy_status": "pending",
+        "audience_classification": "unknown",
+        "audience_classification_status": "pending",
+        "safety_scan_status": "pending",
+        "ai_generated_media": True,
+        "ai_disclosure_required": True,
+        "ai_disclosure_status": "pending",
+        "contains_synthetic_media": True,
+        "human_review_required": False,
+        "narration": "The masked knight enters the ruined cathedral as the siege begins.",
+    })
     with database.connect() as conn:
-        row = conn.execute("SELECT metadata_json FROM assets WHERE id='shared-review-asset'").fetchone()
-    rights = json.loads(row["metadata_json"])["content_rights"]
-    assert rights["reviewed-item"]["license_status"] == "commercial_ok"
-    assert rights["reviewed-item"]["rights_cleared"] is True
-    assert rights["other-content"]["rights_cleared"] is False
-    assert PublishGate().check("reviewed-item", video)["ok"] is True
+        conn.execute(
+            "INSERT INTO assets(id,asset_type,uri,license_status,metadata_json,created_at) "
+            "VALUES(?,?,?,?,?,datetime('now'))",
+            ("original-animation-video", "video", str(video), "commercial_ok",
+             json.dumps({"content_id": "original-animation", "rights_cleared": True,
+                         "third_party_content": False})),
+        )
+    result = PublishGate().check("original-animation", video)
+    assert result["ok"] is True
+    with database.connect() as conn:
+        meta = json.loads(conn.execute(
+            "SELECT metadata_json FROM content_items WHERE id='original-animation'"
+        ).fetchone()["metadata_json"])
+    assert meta["copyright_status"] == "original"
+    assert meta["copyright_scan_status"] == "not_needed_original"
+    assert meta["policy_status"] == "pass"
+    assert meta["safety_scan_status"] == "pass"
+    assert meta["audience_classification"] == "not_made_for_kids"
+    assert meta["ai_disclosed"] is True
+    assert meta["ai_disclosure_status"] == "pass"
 
-def test_human_review_cannot_waive_pipeline_required_ai_disclosure(tmp_path, monkeypatch):
-    from fastapi.testclient import TestClient
-    from app.main import app
+
+@pytest.mark.asyncio
+async def test_automatic_recheck_enqueues_publication_when_evidence_passes(tmp_path, monkeypatch):
+    from app.queue.queue import JobQueue
+    from app.workflow.handlers import Workflow
 
     setup(tmp_path)
-    monkeypatch.setenv("ACE_API_KEY", "review-secret")
-    insert_content("ai-disclosure-item", status="ready_to_publish", kind="animated_comedy_short",
-                   metadata={"human_review_required": True, "ai_disclosure_required": True})
-    with TestClient(app) as client:
-        response = client.post("/review/ai-disclosure-item",
-            headers={"X-API-Key": "review-secret"}, json={
-                "decision": "approve", "reviewer": "operator",
-                "rights_status": "original",
-                "rights_evidence": "Original work confirmed with retained source files.",
-                "audience_classification": "not_made_for_kids",
-                "privacy_status": "private",
-                "ai_disclosure_required": False,
-                "ai_disclosed": False,
-            })
-    assert response.status_code == 422
-    assert "disclosure" in response.json()["detail"].lower()
+    video = tmp_path / "recheck-ready.mp4"
+    video.write_bytes(b"verified video")
+    insert_content("recheck-ready", metadata={"human_review_required": False})
+    with database.connect() as conn:
+        conn.execute(
+            "INSERT INTO assets(id,asset_type,uri,license_status,metadata_json,created_at) "
+            "VALUES(?,?,?,?,?,datetime('now'))",
+            ("recheck-video", "video", str(video), "commercial_ok",
+             json.dumps({"content_id": "recheck-ready", "rights_cleared": True})),
+        )
+
+    class PassingGate:
+        def check(self, content_id, path):
+            assert content_id == "recheck-ready"
+            assert Path(path).is_file()
+            return {"ok": True, "errors": []}
+
+    workflow = Workflow.__new__(Workflow)
+    workflow.publisher = object()
+    workflow.publish_gate = PassingGate()
+    queued = {}
+    monkeypatch.setattr(
+        JobQueue, "enqueue",
+        lambda self, *args, **kwargs: (queued.update(kwargs) or "publication-recheck-job"),
+    )
+    result = await workflow.recheck_held_publications({"payload": {}})
+    assert result["queued"] == [{
+        "content_id": "recheck-ready", "job_id": "publication-recheck-job",
+    }]
+    assert queued["compute_class"] == "light"
+    assert queued["idempotency_key"] == "publish-youtube:recheck-ready:attempt:1"

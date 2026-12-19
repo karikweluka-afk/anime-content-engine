@@ -73,6 +73,8 @@ class Workflow:
         worker.register("research_release", self.research_release)
         worker.register("generate_script", self.generate_script)
         worker.register("produce_short", self.produce_short)
+        worker.register("finalize_render", self.finalize_render)
+        worker.register("recheck_held_publications", self.recheck_held_publications)
         worker.register("plan_animated_comedy", self.plan_animated_comedy)
         worker.register("produce_animated_comedy", self.produce_animated_comedy)
         worker.register("publish_youtube", self.publish_youtube)
@@ -246,7 +248,7 @@ class Workflow:
             {"content_id": content_id, "draft_id": draft_id},
             priority=70,
             idempotency_key=f"short:{content_id}:{draft_id}",
-            compute_class="heavy",
+            compute_class="light",
         )
 
     async def produce_short(self, job):
@@ -260,35 +262,131 @@ class Workflow:
         meta = json.loads(item["metadata_json"] or "{}") if item else {}
         if os.getenv("REQUIRE_SCRIPT_EVIDENCE", "1") == "1" and not meta.get("script_evidence_complete", False):
             raise RuntimeError("Script evidence gate failed: draft is not fully traceable to research evidence")
-        result = await self.production.produce_short(content_id, draft["narration"], target_seconds=int(draft["estimated_seconds"]))
+        # ProductionEngine returns after enqueueing a remote render. The
+        # finalize_render stage performs checksum, media QA, and admission.
+        return await self.production.produce_short(
+            content_id, draft["narration"],
+            target_seconds=int(draft["estimated_seconds"]),
+        )
+
+    async def finalize_render(self, job):
+        payload = job.get("payload") or {}
+        content_id = str(payload.get("content_id") or "")
+        render_job_id = str(payload.get("render_job_id") or "")
+        if not content_id or not render_job_id:
+            raise ValueError("Finalize job is missing content_id or render_job_id")
+        manifest = self.production.finalize_render(
+            content_id=content_id,
+            render_job_id=render_job_id,
+            render_result=payload.get("render_result"),
+        )
+        video_path = manifest.get("video_path")
+        gate = self.publish_gate.check(content_id, video_path)
+        if gate.get("ok") is True:
+            from app.queue.queue import JobQueue
+            publish_job_id = JobQueue().enqueue(
+                "publish_youtube",
+                {"content_id": content_id, "video_path": video_path},
+                priority=60,
+                idempotency_key=f"publish-youtube:{content_id}",
+                compute_class="light",
+            )
+            return {"status": "publication_queued", "publish_job_id": publish_job_id}
+        # Automated checks are fail-closed. No reviewer queue or manual
+        # approval endpoint is created; a future evidence update may re-run
+        # the admission check and enqueue publication.
+        return {"status": "held_by_automated_gate", "errors": gate.get("errors", [])}
+
+
+    async def recheck_held_publications(self, job):
+        """Automatically re-admit previously held content when evidence changes."""
+        if self.publisher is None:
+            return {"status": "disabled", "reason": "YouTube publisher is not configured"}
+        from pathlib import Path
+        from app.queue.queue import JobQueue
         with connect() as conn:
-            conn.execute("UPDATE content_items SET status='ready_to_publish',updated_at=datetime('now') WHERE id=?", (content_id,))
-        # The human-review endpoint creates the publication job after approval.
-        return result
+            items = conn.execute(
+                "SELECT id FROM content_items WHERE status='ready_to_publish' ORDER BY updated_at"
+            ).fetchall()
+            assets = conn.execute(
+                "SELECT asset_type,uri,metadata_json FROM assets WHERE asset_type='video' ORDER BY created_at DESC"
+            ).fetchall()
+            publications = conn.execute(
+                "SELECT content_item_id,status FROM publications WHERE platform='youtube'"
+            ).fetchall()
+            publish_jobs = conn.execute(
+                "SELECT id,status,payload_json FROM jobs WHERE type='publish_youtube'"
+            ).fetchall()
+
+        publication_state = {row["content_item_id"]: row["status"] for row in publications}
+        pending = set()
+        attempts = {}
+        for row in publish_jobs:
+            try:
+                payload = json.loads(row["payload_json"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            cid = str(payload.get("content_id") or "")
+            if not cid:
+                continue
+            attempts[cid] = attempts.get(cid, 0) + 1
+            if row["status"] in {"pending", "running"}:
+                pending.add(cid)
+
+        videos = {}
+        for asset in assets:
+            try:
+                metadata = json.loads(asset["metadata_json"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            cid = str(metadata.get("content_id") or "")
+            if cid:
+                videos.setdefault(cid, asset["uri"])
+
+        queued, held, skipped = [], [], []
+        queue = JobQueue()
+        for item in items:
+            cid = str(item["id"])
+            if publication_state.get(cid) in {"published", "publishing"} or cid in pending:
+                skipped.append(cid)
+                continue
+            video_path = videos.get(cid)
+            if not video_path or not Path(video_path).is_file():
+                held.append({"content_id": cid, "errors": ["verified video asset is missing"]})
+                continue
+            admission = self.publish_gate.check(cid, video_path)
+            if not admission.get("ok"):
+                held.append({"content_id": cid, "errors": admission.get("errors", [])})
+                continue
+            attempt = attempts.get(cid, 0) + 1
+            job_id = queue.enqueue(
+                "publish_youtube",
+                {"content_id": cid, "video_path": video_path},
+                priority=60,
+                idempotency_key=f"publish-youtube:{cid}:attempt:{attempt}",
+                compute_class="light",
+            )
+            queued.append({"content_id": cid, "job_id": job_id})
+        return {"queued": queued, "held": held, "skipped": skipped}
 
 
     async def plan_animated_comedy(self, job):
-        """Queue at most one episode per UTC day; free providers do not require earnings."""
+        """Queue at most one episode per UTC day when the feature is enabled."""
         if os.getenv("ANIMATED_SHORTS_ENABLED", "0") != "1":
             return {"status": "disabled"}
-        from app.animation.comedy_series import AnimationBudget, monetization_milestone_status
-        milestones = monetization_milestone_status()
-        if not milestones["enabled"]:
-            return {"status": "blocked_monetization_milestones", "milestones": milestones}
+        from app.animation.comedy_series import AnimationBudget
         snapshot = AnimationBudget().snapshot()
         from app.queue.queue import JobQueue
         day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         job_id = JobQueue().enqueue(
             "produce_animated_comedy", {}, priority=75,
-            idempotency_key=f"animated-comedy:{day}", compute_class="heavy",
+            idempotency_key=f"animated-comedy:{day}", compute_class="light",
         )
         return {"status": "queued", "job_id": job_id, "budget": snapshot}
 
     async def produce_animated_comedy(self, job):
         if os.getenv("ANIMATED_SHORTS_ENABLED", "0") != "1":
             return {"status": "disabled"}
-        from app.animation.comedy_series import require_animated_production_milestones
-        require_animated_production_milestones()
         from scripts.animated_shorts import generate_one
         return await generate_one(self.router)
 

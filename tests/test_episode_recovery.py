@@ -16,7 +16,7 @@ def test_recovery_uses_completed_production_manifest_after_worker_crash(tmp_path
         "title": "The Sacred Invoice",
         "continuity_update": {"open_threads": ["Who owns the relic?"]},
     }
-    metadata = json.dumps({"episode": episode, "human_review_required": True})
+    metadata = json.dumps({"episode": episode, "human_review_required": False})
     manifest = json.dumps({
         "content_id": "animated-comedy-00001",
         "state": "ready_to_publish",
@@ -39,7 +39,7 @@ def test_recovery_uses_completed_production_manifest_after_worker_crash(tmp_path
     recovered = recover_completed_episode("animated-comedy-00001", story, 1)
 
     assert recovered["recovered_existing"] is True
-    assert recovered["status"] == "review_required"
+    assert recovered["status"] == "ready_to_publish"
     assert recovered["production"]["video_path"] == str(video)
     persisted_story = json.loads(story_path.read_text(encoding="utf-8"))
     assert persisted_story["continuity"]["episode_number"] == 1
@@ -48,5 +48,6 @@ def test_recovery_uses_completed_production_manifest_after_worker_crash(tmp_path
             "SELECT status,metadata_json FROM content_items WHERE id=?",
             ("animated-comedy-00001",),
         ).fetchone()
-    assert row["status"] == "review_required"
+    assert row["status"] == "ready_to_publish"
     assert json.loads(row["metadata_json"])["production"]["qa"]["ok"] is True
+    assert json.loads(row["metadata_json"])["human_review_required"] is False

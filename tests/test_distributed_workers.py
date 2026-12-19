@@ -7,6 +7,13 @@ from app.database import database
 from app.queue.queue import JobQueue
 
 
+def render_payload(content_id, output_name="video.mp4"):
+    return {"content_id": content_id, "render_contract": {
+        "audio_name": "audio.wav", "visual_names": ["visual.png"],
+        "output_name": output_name,
+    }}
+
+
 def setup_db(tmp_path, monkeypatch):
     db = tmp_path / 'distributed.sqlite3'
     monkeypatch.setenv('ACE_DB_PATH', str(db))
@@ -64,7 +71,7 @@ def test_worker_artifact_upload_is_path_safe(tmp_path, monkeypatch):
     monkeypatch.setenv('ACE_ARTIFACT_INBOX', str(inbox))
     from app.main import app
     q = JobQueue()
-    job_id = q.enqueue('render', {'content_id': 'music-safe'}, compute_class='heavy')
+    job_id = q.enqueue('render_short', render_payload('music-safe'), compute_class='heavy')
     with TestClient(app) as client:
         registered = client.post('/workers/register', headers={'X-API-Key': 'secret'}, json={
             'node_id': 'remote-a', 'cpu': 2, 'memory_gb': 8, 'classes': ['heavy'],
@@ -92,7 +99,7 @@ def test_worker_artifact_upload_enforces_size_limit_and_cleans_partial_file(tmp_
     monkeypatch.setenv('ACE_ARTIFACT_INBOX', str(tmp_path / 'limited-inbox'))
     from app.main import app
     q = JobQueue()
-    job_id = q.enqueue('render', {'content_id': 'music-safe'}, compute_class='heavy')
+    job_id = q.enqueue('render_short', render_payload('music-safe', 'large.mp4'), compute_class='heavy')
     with TestClient(app) as client:
         client.post('/workers/register', headers={'X-API-Key': 'secret'}, json={
             'node_id': 'remote-b', 'cpu': 2, 'memory_gb': 8, 'classes': ['heavy'],
@@ -184,7 +191,7 @@ def test_worker_artifact_upload_rejects_wrong_content_and_stale_lease(tmp_path, 
     monkeypatch.setenv('ACE_ARTIFACT_INBOX', str(tmp_path / 'lease-inbox'))
     from app.main import app
     q = JobQueue()
-    job_id = q.enqueue('render', {'content_id': 'expected-content'}, compute_class='heavy')
+    job_id = q.enqueue('render_short', render_payload('expected-content', 'artifact.mp4'), compute_class='heavy')
     with TestClient(app) as client:
         client.post('/workers/register', headers={'X-API-Key': 'secret'}, json={
             'node_id': 'lease-node', 'cpu': 2, 'memory_gb': 8, 'classes': ['heavy'],
@@ -194,11 +201,11 @@ def test_worker_artifact_upload_rejects_wrong_content_and_stale_lease(tmp_path, 
                   'lease_token': job['lease_token']}
         wrong_content = client.post('/workers/artifact', headers={'X-API-Key': 'secret'},
             data={**common, 'content_id': 'other-content'},
-            files={'file': ('artifact.bin', b'x', 'application/octet-stream')})
+            files={'file': ('artifact.mp4', b'x', 'video/mp4')})
         assert wrong_content.status_code == 403
         stale = client.post('/workers/artifact', headers={'X-API-Key': 'secret'},
             data={**common, 'content_id': 'expected-content', 'lease_token': 'stale-token'},
-            files={'file': ('artifact.bin', b'x', 'application/octet-stream')})
+            files={'file': ('artifact.mp4', b'x', 'video/mp4')})
         assert stale.status_code == 409
     assert not list((tmp_path / 'lease-inbox').rglob('*'))
 
@@ -213,7 +220,7 @@ def test_worker_artifact_upload_rejects_symlink_escape(tmp_path, monkeypatch):
     monkeypatch.setenv('ACE_ARTIFACT_INBOX', str(inbox))
     from app.main import app
     q = JobQueue()
-    job_id = q.enqueue('render', {'content_id': 'music-safe'}, compute_class='heavy')
+    job_id = q.enqueue('render_short', render_payload('music-safe', 'escape.mp4'), compute_class='heavy')
     with TestClient(app) as client:
         client.post('/workers/register', headers={'X-API-Key': 'secret'}, json={
             'node_id': 'symlink-node', 'cpu': 2, 'memory_gb': 8, 'classes': ['heavy'],
@@ -222,7 +229,7 @@ def test_worker_artifact_upload_rejects_symlink_escape(tmp_path, monkeypatch):
         response = client.post('/workers/artifact', headers={'X-API-Key': 'secret'},
             data={'node_id': 'symlink-node', 'content_id': 'music-safe',
                   'job_id': job_id, 'lease_token': job['lease_token']},
-            files={'file': ('escape.bin', b'blocked', 'application/octet-stream')})
+            files={'file': ('escape.mp4', b'blocked', 'video/mp4')})
     assert response.status_code == 400
     assert not list(outside.iterdir())
 
@@ -258,3 +265,89 @@ def test_expired_worker_lease_cannot_be_completed_failed_or_extended(tmp_path, m
     assert q.get(complete_id)['status'] == 'running'
     assert q.get(fail_id)['status'] == 'running'
     assert q.get(heartbeat_id)['status'] == 'running'
+
+
+def test_remote_animation_artifact_transfer_and_completion_enqueue_finalizer(tmp_path, monkeypatch):
+    import hashlib
+    import json
+
+    setup_db(tmp_path, monkeypatch)
+    monkeypatch.setenv("ACE_API_KEY", "animation-secret")
+    inbox = tmp_path / "animation-inbox"
+    monkeypatch.setenv("ACE_ARTIFACT_INBOX", str(inbox))
+    content_id = "remote-animation"
+    scenes_name = "scenes-" + ("a" * 16) + ".json"
+    input_dir = inbox / content_id / "inputs"
+    input_dir.mkdir(parents=True)
+    scene_bytes = b'[{"animation":{"background":"crypt","characters":[{"name":"Ruin","action":"idle","position":"center"}]}}]'
+    (input_dir / scenes_name).write_bytes(scene_bytes)
+    contract = {
+        "schema_version": 1, "content_id": content_id,
+        "audio_name": "audio-" + ("b" * 16) + ".wav",
+        "scenes_name": scenes_name, "output_name": "final.mp4",
+        "width": 320, "height": 568, "fps": 6, "target_seconds": 6,
+        "audio_sha256": "b" * 64, "scenes_sha256": hashlib.sha256(scene_bytes).hexdigest(),
+        "subtitle_name": None, "subtitle_sha256": None,
+    }
+    q = JobQueue()
+    job_id = q.enqueue(
+        "render_animation",
+        {"content_id": content_id, "animation_contract": contract},
+        compute_class="heavy",
+    )
+    from app.main import app
+    with TestClient(app) as client:
+        headers = {"X-API-Key": "animation-secret"}
+        registered = client.post("/workers/register", headers=headers, json={
+            "node_id": "animation-node", "cpu": 4, "memory_gb": 16,
+            "classes": ["heavy"], "max_heavy_jobs": 1,
+        })
+        assert registered.status_code == 200
+        job = q.claim(worker_id="animation-node", compute_classes=("heavy",))
+        assert job["id"] == job_id
+        download = client.get(
+            f"/workers/artifact/{job_id}/{scenes_name}",
+            headers={
+                **headers, "X-Worker-Node": "animation-node",
+                "X-Worker-Lease": job["lease_token"],
+            },
+        )
+        assert download.status_code == 200
+        assert download.content == scene_bytes
+
+        video = b"encoded-animation-video"
+        upload = client.post("/workers/artifact", headers=headers, data={
+            "node_id": "animation-node", "content_id": content_id,
+            "job_id": job_id, "lease_token": job["lease_token"],
+        }, files={"file": ("final.mp4", video, "video/mp4")})
+        assert upload.status_code == 200
+        completed = client.post("/workers/complete", headers=headers, json={
+            "node_id": "animation-node", "job_id": job_id,
+            "lease_token": job["lease_token"],
+            "result": {
+                "artifact": "final.mp4",
+                "output_sha256": hashlib.sha256(video).hexdigest(),
+                "size_bytes": len(video),
+                "render_mode": "rigged_2d",
+            },
+        })
+        assert completed.status_code == 200
+
+    assert q.get(job_id)["status"] == "completed"
+    with database.connect() as conn:
+        finalizer = conn.execute(
+            "SELECT type,status,payload_json FROM jobs WHERE type='finalize_render'"
+        ).fetchone()
+    assert finalizer and finalizer["status"] == "pending"
+    finalize_payload = json.loads(finalizer["payload_json"])
+    assert finalize_payload["content_id"] == content_id
+    assert finalize_payload["render_job_id"] == job_id
+    assert finalize_payload["render_result"]["size_bytes"] == len(video)
+
+
+def test_oracle_local_worker_defaults_to_light_compute_only(monkeypatch):
+    from app.queue.worker import Worker
+    worker = Worker(notifier=object())
+    assert worker.compute_classes == ("light", "music")
+    assert "heavy" not in worker.compute_classes
+    assert "gpu" not in worker.compute_classes
