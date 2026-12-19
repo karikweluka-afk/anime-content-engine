@@ -290,7 +290,7 @@ class ProductionEngine:
                         json.dumps(contract.to_payload(), sort_keys=True).encode("utf-8")
                     ).hexdigest()
                 ),
-                compute_class="heavy",
+                compute_class="gpu",
             )
             with database.connect() as conn:
                 conn.execute(
