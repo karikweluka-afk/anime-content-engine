@@ -189,6 +189,25 @@ class ProductionEngine:
             )
         if not qa["ok"]:
             raise RuntimeError("Final media QA failed: " + "; ".join(qa["errors"]))
+
+        # Animated series continuity advances only after the remote artifact
+        # has passed controller-side checksum, FFprobe, and media QA.
+        with database.connect() as conn:
+            item_type_row = conn.execute(
+                "SELECT type FROM content_items WHERE id=?", (content_id,)
+            ).fetchone()
+        if item_type_row and item_type_row["type"] == "animated_comedy_short":
+            episode = meta.get("episode")
+            episode_number = int(meta.get("episode_number", 0) or 0)
+            if isinstance(episode, dict) and episode_number > 0:
+                from app.animation.comedy_series import load_story
+                from app.animation.episode_store import save_story_continuity
+                story = load_story()
+                current_number = int((story.get("continuity") or {}).get("episode_number", 0))
+                if episode_number == current_number + 1:
+                    save_story_continuity(story, episode, episode_number)
+                elif episode_number > current_number + 1:
+                    raise RuntimeError("Animation continuity has a gap; refusing to skip missing episodes")
         return manifest.to_dict()
 
     async def produce_short(self, content_id, narration, *, target_seconds=50, voice="default", visual_prompt=None, visual_prompts=None, motion=False, animation_scenes=None):
