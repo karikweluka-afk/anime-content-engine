@@ -76,7 +76,7 @@ class YouTubeSafetyGate:
             if rights not in {"original", "cleared"}:
                 errors.append("copyright status is not verified as original or cleared")
                 flags.append("copyright_unverified")
-            if meta.get("copyright_scan_status") not in {"not_needed_original", "cleared"}:
+            if meta.get("copyright_scan_status") not in {"pass", "not_needed_original", "cleared"}:
                 errors.append("copyright scan/clearance status is not verified")
                 flags.append("copyright_scan_unverified")
             if meta.get("third_party_content", False) and not meta.get("third_party_rights_cleared", False):
