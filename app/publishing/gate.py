@@ -10,8 +10,18 @@ class PublishGate:
     """Fail-closed automated publication admission; no human approval stage."""
 
     def check(self, content_id, video_path):
+        evidence_error = None
+        try:
+            from app.publishing.evidence import AutomatedEvidenceProducer
+            evidence = AutomatedEvidenceProducer().produce(content_id)
+            if evidence.get("error"):
+                evidence_error = evidence["error"]
+        except Exception as exc:
+            evidence_error = f"automated evidence production failed: {exc}"
         safety = YouTubeSafetyGate().check(content_id, video_path)
         errors = []
+        if evidence_error:
+            errors.append(evidence_error)
         with database.connect() as conn:
             item = conn.execute("SELECT * FROM content_items WHERE id=?", (content_id,)).fetchone()
             if not item:
