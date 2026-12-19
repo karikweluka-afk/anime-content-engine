@@ -13,7 +13,7 @@ from app.animation.comedy_series import (
     AnimationBudget, AnimationSeriesLock, FreeOnlyRouter, episode_prompt,
     load_story, score_episode,
 )
-from app.animation.episode_store import recover_completed_episode, save_story_continuity
+from app.animation.episode_store import recover_completed_episode
 from app.database.database import connect, initialize
 from app.production.engine import ProductionEngine
 from app.providers.manager import ProviderManager
@@ -124,9 +124,8 @@ async def _generate_one_locked(base_router=None):
             (production_state, json.dumps(final_metadata, ensure_ascii=False, sort_keys=True), content_id),
         )
 
-    # Persist the item first. If the process dies before this atomic file write,
-    # the next run repairs story continuity from the completed content item.
-    save_story_continuity(story, episode, episode_number)
+    # Story continuity advances only after the remote render passes final QA.
+    # recover_completed_episode prevents duplicate generation while it is queued.
     return {
         "content_id": content_id, "title": episode["title"], "episode": episode_number,
         "status": str(result.get("state") or "rendering"), "production": result, "budget": budget.snapshot(),
