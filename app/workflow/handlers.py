@@ -248,7 +248,7 @@ class Workflow:
             {"content_id": content_id, "draft_id": draft_id},
             priority=70,
             idempotency_key=f"short:{content_id}:{draft_id}",
-            compute_class="heavy",
+            compute_class="light",
         )
 
     async def produce_short(self, job):
