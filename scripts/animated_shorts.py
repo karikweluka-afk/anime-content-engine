@@ -118,11 +118,17 @@ async def _generate_one_locked(base_router=None):
             "ai_disclosed": False,
         }
         production_state = str(result.get("state") or "rendering")
-        db.execute(
-            """UPDATE content_items SET status=?,metadata_json=?,updated_at=datetime('now')
-               WHERE id=?""",
-            (production_state, json.dumps(final_metadata, ensure_ascii=False, sort_keys=True), content_id),
-        )
+        existing = db.execute(
+            "SELECT status,metadata_json FROM content_items WHERE id=?", (content_id,)
+        ).fetchone()
+        if existing and existing["status"] not in {"ready_to_publish", "published", "failed"}:
+            merged_metadata = json.loads(existing["metadata_json"] or "{}")
+            merged_metadata.update(final_metadata)
+            db.execute(
+                """UPDATE content_items SET status=?,metadata_json=?,updated_at=datetime('now')
+                   WHERE id=? AND status NOT IN ('ready_to_publish','published','failed')""",
+                (production_state, json.dumps(merged_metadata, ensure_ascii=False, sort_keys=True), content_id),
+            )
 
     # Story continuity advances only after the remote render passes final QA.
     # recover_completed_episode prevents duplicate generation while it is queued.
