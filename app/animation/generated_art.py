@@ -48,7 +48,7 @@ class GeneratedArtRenderer(GPU2DRenderer):
         self.model_revision = model_revision
         self.license_basis = license_basis
         self.pipeline = AutoPipelineForText2Image.from_pretrained(
-            self.model_path, torch_dtype=self.t.float16, local_files_only=True
+            self.model_path, torch_dtype=self.t.float16, variant=os.getenv("ACE_ANIMATION_ART_VARIANT", "fp16"), local_files_only=True
         ).to(self.device)
         self.layers = {}
 
