@@ -108,10 +108,20 @@ def build_animation_handler(agent: RemoteWorkerAgent):
 
         output = job_root / contract.output_name
         from app.animation.gpu_2d import GPU2DRenderer
-        renderer = GPU2DRenderer(
-            width=contract.width, height=contract.height, fps=contract.fps,
-            max_scenes=12,
-        )
+        mode = os.getenv("ACE_ANIMATION_ART_MODE", "procedural")
+        options = dict(width=contract.width, height=contract.height, fps=contract.fps, max_scenes=12)
+        if mode == "generated":
+            from app.animation.generated_art import GeneratedArtRenderer
+            renderer = GeneratedArtRenderer(
+                model_path=os.environ["ACE_ANIMATION_ART_MODEL"],
+                model_revision=os.environ["ACE_ANIMATION_ART_REVISION"],
+                license_basis=os.environ["ACE_ANIMATION_ART_LICENSE_BASIS"],
+                **options,
+            )
+        elif mode == "procedural":
+            renderer = GPU2DRenderer(**options)
+        else:
+            raise ValueError(f"Unknown animation art mode: {mode}")
         renderer.render(
             scenes=scenes, audio=audio, output=output,
             target_seconds=contract.target_seconds, subtitle_path=subtitle_path,
@@ -128,7 +138,7 @@ def build_animation_handler(agent: RemoteWorkerAgent):
             "output_sha256": output_sha256,
             "size_bytes": output.stat().st_size,
             "contract_schema_version": contract.schema_version,
-            "render_mode": "rigged_2d_cuda",
+            "render_mode": "generated_art_2d" if mode == "generated" else "rigged_2d_cuda",
         }
     return render_animation
 
@@ -184,3 +194,4 @@ async def main() -> None:
 
 if __name__ == "__main__":
     asyncio.run(main())
+
