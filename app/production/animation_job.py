@@ -133,7 +133,7 @@ def stage_animation_render_inputs(
         temporary = Path(temp_name)
         try:
             temporary.write_bytes(data)
-            with temporary.open("rb") as stream:
+            with temporary.open("r+b") as stream:
                 os.fsync(stream.fileno())
             os.replace(temporary, target)
         finally:
@@ -181,3 +181,4 @@ def verify_animation_inputs(contract: AnimationJobContract, directory: str | Pat
     if subtitle and sha256_file(subtitle) != contract.subtitle_sha256:
         raise RuntimeError("Animation subtitle checksum mismatch")
     return audio, scenes, subtitle
+

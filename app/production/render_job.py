@@ -184,7 +184,7 @@ def stage_render_inputs(
             temporary = Path(temporary_name)
             try:
                 shutil.copyfile(source, temporary)
-                with temporary.open("rb") as stream:
+                with temporary.open("r+b") as stream:
                     os.fsync(stream.fileno())
                 os.replace(temporary, destination)
             finally:
@@ -242,3 +242,4 @@ def render_output_path(root: str | Path, content_id: str, job_id: str, output_na
         raise ValueError("Render output path escapes artifact root")
     target_dir.mkdir(parents=True, exist_ok=True)
     return target_dir / name
+

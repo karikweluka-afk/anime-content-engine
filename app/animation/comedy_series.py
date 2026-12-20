@@ -15,7 +15,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 FINANCE_DB = Path(os.getenv("ANIMATION_FINANCE_DB", "data/animation/finance.sqlite3"))
-STORY_FILE = Path(os.getenv("ANIMATION_STORY_BIBLE", "config/animated_comedy_story.json"))
+STORY_FILE = Path(os.getenv("ANIMATION_STORY_BIBLE", "config/systema_ultimum_story.json"))
 SPEND_SHARE = Decimal("0.30")
 
 YPP_AD_REVENUE_SUBSCRIBER_MINIMUM = 1000
@@ -339,12 +339,20 @@ def load_story(path=STORY_FILE):
             path.write_text(json.dumps(migrated, ensure_ascii=False, indent=2), encoding="utf-8")
             return migrated
         return data
+    if path.name == "systema_ultimum_story.json":
+        from app.animation.systema import initial_story
+        initial = initial_story()
+    else:
+        initial = DEFAULT_STORY
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(DEFAULT_STORY, ensure_ascii=False, indent=2), encoding="utf-8")
-    return json.loads(json.dumps(DEFAULT_STORY))
+    path.write_text(json.dumps(initial, ensure_ascii=False, indent=2), encoding="utf-8")
+    return json.loads(json.dumps(initial))
 
 
 def episode_prompt(story):
+    if story.get("series_title") == "SYSTEMA ULTIMUM":
+        from app.animation.systema import episode_prompt as systema_prompt
+        return systema_prompt(story)
     continuity = story.get("continuity", {})
     next_number = int(continuity.get("episode_number", 0)) + 1
     return f"""Write episode {next_number} of the original dark fantasy anime/RPG comedy series "{story['series_title']}".
@@ -368,7 +376,10 @@ Structure: visual hook in first 1-2 seconds; the first spoken sentence must be 1
 Return ONLY valid JSON with keys: title, logline, narration, scenes, character_beats, continuity_update (episode_number, previous_recap, open_threads), comedy_score, clarity_score, originality_score, notes.
 Use 3-7 scenes. Opening scene animation.characters must include Ruin and a holy knight, maiden or the Grand Inquisitor. Every scene must have valid animation metadata. All art and characters are original. No text in visual prompts, no logos, no existing IP.
 """
-def score_episode(data):
+def score_episode(data, story=None):
+    if story and story.get("series_title") == "SYSTEMA ULTIMUM":
+        from app.animation.systema import score_episode as systema_score
+        return systema_score(data, story)
     """Fail-closed story, faction and actual-character-animation quality gate."""
     if not isinstance(data, dict):
         return {"checks": {"episode_is_object": False}, "score": 0, "passed": False}
@@ -610,3 +621,4 @@ class FreeOnlyRouter:
                 )
                 errors.append(f"{provider['id']}: {exc}")
         raise ProviderError("No explicitly free, commercially approved provider available: " + "; ".join(errors))
+

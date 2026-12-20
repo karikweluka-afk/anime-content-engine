@@ -36,8 +36,12 @@ async def _generate_one_locked(base_router=None):
     budget = AnimationBudget()
     snapshot = budget.snapshot()
     story = load_story()
+    from app.animation.systema import season_complete
+    if season_complete(story):
+        return {"status": "season_complete"}
     episode_number = int(story["continuity"].get("episode_number", 0)) + 1
-    content_id = f"animated-comedy-{episode_number:05d}"
+    prefix = "systema-ultimum" if story.get("series_title") == "SYSTEMA ULTIMUM" else "animated-comedy"
+    content_id = f"{prefix}-{episode_number:05d}"
     recovered = recover_completed_episode(content_id, story, episode_number, budget)
     if recovered:
         return recovered
@@ -64,7 +68,7 @@ async def _generate_one_locked(base_router=None):
         commercial_only=True,
     )
     episode = _parse_json(response.output)
-    quality = score_episode(episode)
+    quality = score_episode(episode, story)
     if not quality["passed"]:
         raise RuntimeError("Episode rejected by creative QA: " + json.dumps(quality["checks"]))
 
@@ -176,3 +180,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
