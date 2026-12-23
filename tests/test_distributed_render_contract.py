@@ -110,7 +110,7 @@ def test_animation_contract_stages_scene_manifest_and_verifies_checksums(tmp_pat
     subtitles.write_text("1\\n00:00:00,000 --> 00:00:02,000\\nThe siege begins.\\n", encoding="utf-8")
     contract, inputs = stage_animation_render_inputs(
         "episode-animation", audio, scenes, root=tmp_path / "inbox",
-        target_seconds=6, width=320, height=568, fps=6, subtitle_path=subtitles,
+        target_seconds=6, width=640, height=360, fps=6, subtitle_path=subtitles,
     )
     restored = AnimationJobContract.from_payload(contract.to_payload())
     staged_audio, staged_scenes, staged_subtitles = verify_animation_inputs(restored, inputs)
@@ -147,7 +147,7 @@ def test_tampered_animation_scene_manifest_is_rejected(tmp_path: Path):
     }]
     contract, inputs = stage_animation_render_inputs(
         "episode-tamper", audio, scenes, root=tmp_path / "inbox",
-        target_seconds=6, width=320, height=568, fps=6,
+        target_seconds=6, width=640, height=360, fps=6,
     )
     (inputs / contract.scenes_name).write_text("[]", encoding="utf-8")
     with pytest.raises(RuntimeError, match="scene manifest checksum"):
@@ -197,7 +197,7 @@ def test_remote_animation_handler_renders_and_uploads_verified_mp4(tmp_path: Pat
     }]
     contract, controller_inputs = stage_animation_render_inputs(
         "worker-animation-e2e", audio, scenes, root=tmp_path / "controller",
-        target_seconds=5, width=320, height=568, fps=6,
+        target_seconds=5, width=640, height=360, fps=6,
     )
 
     class FakeAgent:
@@ -231,3 +231,38 @@ def test_remote_animation_handler_renders_and_uploads_verified_mp4(tmp_path: Pat
     assert result["size_bytes"] == len(agent.uploaded)
     assert len(agent.uploaded) > 1024
     assert len(result["output_sha256"]) == 64
+
+
+
+def test_animation_contract_defaults_to_three_minute_landscape(tmp_path: Path):
+    from app.production.animation_job import stage_animation_render_inputs
+
+    audio = tmp_path / "music.wav"
+    audio.write_bytes(b"music-audio")
+    scenes = [{
+        "animation": {
+            "background": "battlefield",
+            "characters": [{"name": "Ruin", "action": "walk", "position": "center"}],
+            "duration_seconds": 15,
+        },
+    }]
+    contract, _ = stage_animation_render_inputs(
+        "landscape-music-video", audio, scenes, root=tmp_path / "inbox",
+    )
+    assert contract.width == 1280
+    assert contract.height == 720
+    assert contract.width * 9 == contract.height * 16
+    assert contract.target_seconds == 180
+
+
+def test_animation_contract_rejects_portrait_dimensions(tmp_path: Path):
+    from app.production.animation_job import stage_animation_render_inputs
+
+    audio = tmp_path / "music.wav"
+    audio.write_bytes(b"music-audio")
+    scenes = [{"animation": {"characters": [{"name": "Ruin"}]}}]
+    with pytest.raises(ValueError, match="16:9 landscape"):
+        stage_animation_render_inputs(
+            "portrait-not-allowed", audio, scenes, root=tmp_path / "inbox",
+            target_seconds=180, width=720, height=1280,
+        )
