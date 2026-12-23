@@ -36,12 +36,14 @@ class AnimationJobContract:
         _safe_filename(self.audio_name, suffixes={".wav", ".mp3", ".m4a", ".aac", ".flac"})
         _safe_filename(self.scenes_name, suffixes={".json"})
         _safe_filename(self.output_name, suffixes={".mp4"})
-        if not (320 <= self.width <= 1080 and 568 <= self.height <= 1920):
+        if not (320 <= self.width <= 1920 and 180 <= self.height <= 1080):
             raise ValueError("Animation dimensions are outside supported bounds")
+        if self.width * 9 != self.height * 16:
+            raise ValueError("Long-form animation must use an exact 16:9 landscape aspect ratio")
         if self.width % 2 or self.height % 2 or not (6 <= self.fps <= 30):
             raise ValueError("Animation dimensions or frame rate are invalid")
-        if not (5 <= self.target_seconds <= 60):
-            raise ValueError("Animation duration must be between 5 and 60 seconds")
+        if not (5 <= self.target_seconds <= 180):
+            raise ValueError("Animation duration must be between 5 and 180 seconds")
         import re
         if not re.fullmatch(r"[0-9a-f]{64}", self.audio_sha256):
             raise ValueError("Invalid audio checksum")
@@ -71,8 +73,8 @@ class AnimationJobContract:
 
 def stage_animation_render_inputs(
     content_id: str, audio_path: str | Path, scenes: list[dict],
-    *, root: str | Path = "data/worker_artifacts", target_seconds: int = 50,
-    width: int = 720, height: int = 1280, fps: int = 24,
+    *, root: str | Path = "data/worker_artifacts", target_seconds: int = 180,
+    width: int = 1280, height: int = 720, fps: int = 24,
     subtitle_path: str | Path | None = None,
 ) -> tuple[AnimationJobContract, Path]:
     cid = _safe_content_id(content_id)
